@@ -3,9 +3,9 @@
 set -euo pipefail
 P=cc.thepetals.gotoapp; DB=/data/data/$P/databases/goto.db
 q() { adb shell "sqlite3 $DB \"$1\"" | tr -d '\r'; }
-seen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"' | sort -u; }
-wait_for() { for _ in $(seq 40); do seen | grep -q "$1" && return 0; sleep 2; done; echo "never saw: $1"; seen; return 1; }
-trap 'adb logcat -d | grep -E "AndroidRuntime|Capacitor/Console|GoTo|TrackService" | tail -60' ERR
+page() { node smoke/page.mjs "$1"; }
+wait_for() { for _ in $(seq 40); do page 'document.body.innerText' 2>/dev/null | grep -q "$1" && return 0; sleep 2; done; echo "never saw: $1"; page 'document.body.innerText' || true; return 1; }
+trap 'adb logcat -d | grep -E "AndroidRuntime: (FATAL|Process|java|\s+at)|Console.*(rror|arn)|GoTo +:|TrackService" | tail -60' ERR
 
 adb root >/dev/null; sleep 3; adb wait-for-device
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -13,10 +13,14 @@ for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb 
 adb emu geo fix 76.9000 8.5000
 adb shell am start -W -n $P/.MainActivity
 wait_for 'Add place'; echo "ok: the app opens"
+page 'JSON.stringify({w:innerWidth,h:innerHeight,top:getComputedStyle(document.documentElement).getPropertyValue("--safe-area-inset-top"),canvas:document.querySelector("canvas")?.clientHeight,me:!!document.querySelector(".me"),fits:document.documentElement.scrollWidth<=innerWidth})'
 [ "$(q "SELECT count(*) FROM records WHERE type='category'")" -ge 8 ]; echo "ok: the page stores into SQLite through the plugin"
 
-adb shell am start-foreground-service -n $P/.TrackService -a start --ez immediately true
-sleep 3; adb shell input keyevent KEYCODE_HOME; sleep 1
+# Through the real buttons: History, then the recording switch
+page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record my journeys'
+page 'document.querySelector("[role=switch]").click()'; sleep 4
+adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: the switch starts the recording service"
+ adb shell input keyevent KEYCODE_HOME; sleep 1
 adb shell am kill $P || true # as the system would for memory; a foreground service must survive it
 for i in $(seq 1 40); do adb emu geo fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 8.5+$i*0.0003}")" >/dev/null; sleep 1; done
 adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: still recording in the background"
@@ -24,10 +28,10 @@ n=$(q "SELECT count(*) FROM points"); echo "points: $n"; [ "$n" -ge 20 ]
 [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%recording%'")" = 1 ]
 adb shell am start-foreground-service -n $P/.TrackService -a add; sleep 2
 [ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Important Location%'")" = 1 ]; echo "ok: Add place from the notification"
-adb shell am start-foreground-service -n $P/.TrackService -a stop || true; sleep 3
+adb shell am start -W -n $P/.MainActivity; wait_for 'Recording since'; echo "ok: the app shows the journey in progress"
+page 'document.querySelector("[role=switch]").click()'; wait_for 'Stop recording journeys'; page '[...document.querySelectorAll("dialog button")].find((b)=>b.innerText=="Stop recording").click()'; sleep 4
 [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%\\\"endedAt\\\":1%'")" = 1 ]; echo "ok: the journey is closed"
 
-adb shell am start -W -n $P/.MainActivity
 for _ in $(seq 20); do [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%\\\"status\\\":\\\"done\\\"%'")" = 1 ] && break; sleep 2; done
 q "SELECT data FROM records WHERE type='track'"
 q "SELECT data FROM records WHERE type='track'" | python3 -c 'import json,sys; t=json.loads(sys.stdin.read()); assert t["status"]=="done" and 1000<t["distance"]<1500, t; print("ok: the app worked out %d m from what the service recorded" % t["distance"])'
