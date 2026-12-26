@@ -192,6 +192,6 @@ test('dark theme and a phone held sideways', async ({ page }) => {
 });
 
 test('without any map service the app still works', async ({ page }) => {
-  await page.unrouteAll(); await fakes(page, { down: true }); await page.reload();
+  await page.evaluate(() => caches.delete('goto-map-v1')); await page.unrouteAll(); await fakes(page, { down: true }); await page.reload();
   await expect(page.getByText(/map could not be loaded/)).toBeVisible(); await addHere(page, 'Still works', 8.5, 76.9); expect(await recs(page, 'poi')).toHaveLength(1);
 });

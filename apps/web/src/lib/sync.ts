@@ -9,7 +9,7 @@ import { applyRemote, loadAll, markClean, onLocalChange, useData } from '../stor
 interface SyncState { account: Account | null; state: 'idle' | 'syncing' | 'error' | 'signedOut'; last: number | null; error: string; pending: { records: number; points: number; blobs: number } }
 export const useSync = create<SyncState>(() => ({ account: null, state: 'signedOut', last: null, error: '', pending: { records: 0, points: 0, blobs: 0 } }));
 
-let running: Promise<void> | null = null, again = false, fails = 0, timer: ReturnType<typeof setTimeout> | null = null;
+let running: Promise<void> | null = null, again = false, touched = false, fails = 0, timer: ReturnType<typeof setTimeout> | null = null;
 const count = async () => useSync.setState({ pending: await db().pending() });
 export async function deviceId() { let d = await db().getKv<string>('deviceId'); if (!d) { d = crypto.randomUUID(); await db().setKv('deviceId', d); } return d; }
 
@@ -47,6 +47,7 @@ async function exchange() {
 export function syncNow(): Promise<void> {
   if (running) { again = true; return running; }
   if (!getAccount()) return Promise.resolve();
+  touched = false;
   running = (async () => {
     useSync.setState({ state: 'syncing' });
     try {
@@ -63,7 +64,8 @@ export function syncNow(): Promise<void> {
   })().finally(() => {
     running = null;
     if (!getAccount()) return;
-    if (again && !fails) { again = false; schedule(500); } else schedule(fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : 120000);
+    // Something changed while this ran: go again soon. Its own timer was replaced by the one set here.
+    if ((again || touched) && !fails) { again = false; schedule(1000); } else schedule(fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : 120000);
   });
   return running;
 }
@@ -90,7 +92,7 @@ async function tellNative() { const a = getAccount(); if (isNative) await native
 export async function initSync(): Promise<void> {
   const account = await loadAccount();
   useSync.setState({ account, state: account ? 'idle' : 'signedOut', last: (await db().getKv<number>('lastSync')) ?? null });
-  onLocalChange(() => { void count(); if (getAccount()) schedule(1500); });
+  onLocalChange(() => { touched = true; void count(); if (getAccount()) schedule(1500); });
   window.addEventListener('online', () => { fails = 0; void syncNow(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncNow(); });
   await tellNative(); await count();
