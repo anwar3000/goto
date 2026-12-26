@@ -8,3 +8,4 @@ export * from './optimize.ts';
 export * from './nav.ts';
 export * from './sync.ts';
 export * from './roads.ts';
+export * from './retrace.ts';

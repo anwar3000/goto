@@ -209,3 +209,24 @@ it('tells a walk from a drive', () => {
   expect(S.onFoot({ distance: 2500, movingMs: 30 * 60000, maxSpeed: 9 })).toBe(false); // a traffic jam
   expect(S.onFoot({ distance: 20000, movingMs: 30 * 60000, maxSpeed: 0 })).toBe(false);
 });
+
+describe('going back the same way', () => {
+  const pts = (l: [number, number][]) => l.map(([lat, lon], i): S.TrackPoint => ({ t: 1e12 + i * 1000, lat, lon, speed: 10, heading: null, acc: 5, alt: null }));
+  const lerp = (a: number[], b: number[], n: number) => Array.from({ length: n }, (_, i): [number, number] => [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]);
+  const wobble = (l: [number, number][]) => l.map(([a, b], i): [number, number] => [a + (i % 2 ? 2e-5 : -2e-5), b + (i % 3 ? 2e-5 : -2e-5)]);
+  // out: 1.1 km north, then right (east) 1.1 km
+  const out = pts(wobble([...lerp([8.5, 76.9], [8.51, 76.9], 100), ...lerp([8.51, 76.9], [8.51, 76.91], 101)])), r = S.retraceRoute(out)!;
+  it('turns a recording round, with its one real corner the other way', () => {
+    expect(r.back).toBe(true); expect(r.distance).toBeGreaterThan(2150); expect(r.distance).toBeLessThan(2300);
+    expect(S.haversine(r.points.at(-1)!, { lat: 8.5, lon: 76.9 })).toBeLessThan(15); expect(r.points.length).toBeLessThan(12);
+    expect(r.steps.map((s) => s.text)).toEqual(['Go back the way you came', 'Turn left', 'You are back where the journey started']); expect(Math.abs(r.steps[1].at - 1100)).toBeLessThan(40); // came turning right
+  });
+  it('starts from where you are, and leads onto the path from elsewhere', () => {
+    const j = S.joinAt(r, { lat: 8.51, lon: 76.905 }); expect(Math.abs(j.along - 550)).toBeLessThan(20); expect(j.off).toBeLessThan(10);
+    const rest = S.routeFrom(r, j.along); expect(Math.abs(rest.distance - (r.distance - j.along))).toBeLessThan(5); expect(Math.abs(rest.steps[1].at - 550)).toBeLessThan(40); expect(rest.steps.at(-1)!.at).toBeCloseTo(rest.distance, 0);
+    const points = [{ lat: 8.52, lon: 76.905 }, rest.points[0]], cum = S.cumulative(points), all = S.joinRoutes({ provider: 'x', points, cum, distance: cum[1], duration: 60, steps: [{ at: 0, type: 'depart', text: 'Start' }, { at: cum[1], type: 'arrive', text: 'Arrive' }] }, rest);
+    expect(all.steps.map((s) => s.type)).toEqual(['depart', 'continue', 'turn', 'arrive']); expect(all.steps.at(-1)!.at).toBeCloseTo(all.cum.at(-1)!, 0);
+  });
+  it('does the whole of a loop that ends where it began', () => { const loop = S.retraceRoute(pts([...lerp([8.5, 76.9], [8.51, 76.9], 50), ...lerp([8.51, 76.9], [8.51, 76.91], 50), ...lerp([8.51, 76.91], [8.5, 76.91], 50), ...lerp([8.5, 76.91], [8.5, 76.9], 50), [8.5, 76.9]]))!; expect(S.joinAt(loop, { lat: 8.5, lon: 76.9 }).along).toBeLessThan(20); });
+  it('has nothing to offer for a journey of a few steps', () => expect(S.retraceRoute(pts([[8.5, 76.9], [8.50002, 76.9]]))).toBeNull());
+});

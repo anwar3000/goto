@@ -24,6 +24,8 @@ export interface Route {
   toll?: boolean;
   /** metres by kind of road, once looked up */
   roads?: RoadFacts;
+  /** a recorded journey followed backwards */
+  back?: boolean;
 }
 
 export function cumulative(points: LatLon[]): number[] {

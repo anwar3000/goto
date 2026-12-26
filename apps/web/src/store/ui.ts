@@ -24,7 +24,7 @@ interface UiState {
   found: Found[]; foundTitle: string; foundSel: string | null;
   /** The map is asking for a location: tapping it answers. */
   pick: { title: string; done: (p: LatLon | null) => void } | null;
-  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean } | null;
+  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean; path?: Route } | null;
   /** the search field of the folded screen during a drive */
   navSearch: boolean;
   tracks: ShownTrack[]; stops: Stop[];

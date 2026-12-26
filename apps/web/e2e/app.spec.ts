@@ -319,6 +319,21 @@ test('recording by itself, without navigation', async ({ page }) => {
   await tab(page, 'History').click(); await expand(page); await sw.click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await expect(sw).not.toBeChecked(); await expect.poll(async () => (await recs(page, 'track')).map((t) => t.status)).toEqual(['done', 'done']);
 });
 
+test('driving back the same way, from the journey under way and from history', async ({ page }) => {
+  await page.addInitScript(() => { const g = navigator.geolocation, w = g.watchPosition.bind(g), t0 = Date.now(); g.watchPosition = (ok, no, o) => w((p) => ok({ coords: p.coords, timestamp: t0 + (p.timestamp - t0) * 60 } as GeolocationPosition), no, o); }); await page.reload(); // a minute of driving in each second
+  const heading = (n: string | RegExp) => page.getByRole('heading', { name: n }), list = page.getByRole('radiogroup', { name: 'Routes' }), bar = page.getByRole('region', { name: 'Navigation' }), up = Array.from({ length: 9 }, (_, i): [number, number] => [8.5241 + i * 0.001, 76.9366]), right = Array.from({ length: 8 }, (_, i): [number, number] => [8.5321, 76.9376 + i * 0.001]);
+  await tab(page, 'Settings').click(); await page.getByRole('switch', { name: /Record automatically/ }).click(); await tab(page, 'Map').click(); await drive(page, [...up, ...right], 90); await expect(page.getByRole('button', { name: 'Recording' })).toBeVisible();
+  await tab(page, 'History').click(); await expand(page); await page.getByRole('button', { name: 'Go back the same way' }).click(); await expect(heading('To where you started')).toBeVisible();
+  await expect(list.getByRole('radio').first()).toContainText('The way you came'); await expect(list.getByRole('radio').first()).toBeChecked(); await expect(list.getByRole('radio').nth(1)).toBeVisible(); await expect(page.getByText('Watch the road signs.')).toBeVisible(); await page.waitForTimeout(700); await shot(page, 'back');
+  await page.getByRole('button', { name: 'Start navigation' }).click(); await expect(bar).toContainText('Turn left'); await drive(page, [...right].reverse().slice(1), 120); await drive(page, [...up].reverse().slice(0, 4), 120); await page.waitForTimeout(300); await shot(page, 'backdrive');
+  await drive(page, [[8.5281, 76.9376], [8.528, 76.9379], [8.5279, 76.9381], [8.5278, 76.9383], [8.5277, 76.9385]], 250); await page.getByRole('button', { name: 'Other routes' }).click(); await expect(list.getByRole('radio').first()).toContainText('The way you came'); // left the path: led back to it, not sent another way
+  await page.getByText('Directions', { exact: true }).click(); await expect(page.getByText('Follow your recorded path').first()).toBeVisible(); await page.getByRole('button', { name: 'Close route' }).click();
+  await drive(page, [...up].reverse().slice(4), 150); await expect(bar).toContainText(/arrived/i); await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await tab(page, 'History').click(); await expand(page); await page.getByRole('button', { name: 'Finish this journey now' }).click(); await expect.poll(async () => (await recs(page, 'track')).map((t) => t.status)).toEqual(['done']);
+  await page.unrouteAll(); await page.route(/openstreetmap\.de|valhalla/, (r) => r.abort()); // no connection to any routing service
+  await drive(page, [[8.5281, 76.9366]], 200); await page.getByRole('button', { name: /, 1 journey/ }).click(); await page.getByRole('button', { name: /(Drive|Walk) back the same way/ }).click(); await expect(list.getByRole('radio')).toHaveCount(1); await page.getByRole('button', { name: 'Start navigation' }).click(); await expect(bar).toBeVisible();
+});
+
 /** Asks the real services, to see what they answer. Not part of the normal run. */
 test('live routes', async ({ page }) => {
   test.skip(!process.env.LIVE || isFold(), 'only on request'); await page.unrouteAll();

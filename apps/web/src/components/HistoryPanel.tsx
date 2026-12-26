@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ChevronLeft, ChevronRight, Download, MapPinPlus, Pencil, Play, Trash2 } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, Download, MapPinPlus, Pencil, Play, Trash2, Undo2 } from 'lucide-react';
 import { onFoot, bboxOf, dayKey, formatDistance, formatDuration, trackDays, type Stop, type Track } from '@goto/shared';
 import { patch, saveMany, useData, useSettings, type Change } from '../store/data.ts';
+import { planBack } from '../store/nav.ts';
 import { confirm, prompt, report, toast, ui, useUi, type ShownTrack } from '../store/ui.ts';
 import { finishJourney, setAutoRecord, useRec } from '../lib/recorder.ts';
 import { trackPoints, syncNow } from '../lib/sync.ts';
@@ -23,7 +24,7 @@ const dur = (t: Track) => (t.endedAt ?? t.startedAt) - t.startedAt;
 export function RecorderCard() {
   const { on, trackId, points } = useRec(), { units } = useSettings(), auto = useUi((x) => x.prefs.autoRecord);
   const first = points[0];
-  return <div className="mx-3 mb-2 rounded-xl bg-raised px-3 py-1"><Switch on={auto} set={(v) => { if (v) void setAutoRecord(true).catch(report); else void confirm('Stop automatic recording?', trackId ? 'The current journey is finished and saved.' : 'Walks and drives are then recorded only when you start navigation.', 'Stop recording', false).then((ok) => (ok ? setAutoRecord(false).catch(report) : undefined)); }} label="Record automatically" note={trackId ? `Recording${first ? ` since ${clock(first.t)}` : ''}` : auto && on ? 'On. Starts by itself when you walk or drive.' : auto ? 'Waiting for permission to use your location.' : 'Off. Only drives with navigation are recorded.'} />{trackId && points.length > 1 && <p className="num pb-2 text-sm">{formatDistance(points.reduce((d, p, i) => (i ? d + Math.hypot((p.lat - points[i - 1].lat) * 111195, (p.lon - points[i - 1].lon) * 111195 * Math.cos(p.lat * Math.PI / 180)) : 0), 0), units)} so far</p>}{trackId && <button className="btn mb-2 w-full !bg-panel" onClick={() => void finishJourney().then(() => toast('Journey finished and saved')).catch(report)}>Finish this journey now</button>}</div>;
+  return <div className="mx-3 mb-2 rounded-xl bg-raised px-3 py-1"><Switch on={auto} set={(v) => { if (v) void setAutoRecord(true).catch(report); else void confirm('Stop automatic recording?', trackId ? 'The current journey is finished and saved.' : 'Walks and drives are then recorded only when you start navigation.', 'Stop recording', false).then((ok) => (ok ? setAutoRecord(false).catch(report) : undefined)); }} label="Record automatically" note={trackId ? `Recording${first ? ` since ${clock(first.t)}` : ''}` : auto && on ? 'On. Starts by itself when you walk or drive.' : auto ? 'Waiting for permission to use your location.' : 'Off. Only drives with navigation are recorded.'} />{trackId && points.length > 1 && <p className="num pb-2 text-sm">{formatDistance(points.reduce((d, p, i) => (i ? d + Math.hypot((p.lat - points[i - 1].lat) * 111195, (p.lon - points[i - 1].lon) * 111195 * Math.cos(p.lat * Math.PI / 180)) : 0), 0), units)} so far</p>}{trackId && points.length > 1 && <button className="btn mb-2 w-full !bg-panel" onClick={() => void planBack(points).catch(report)}><Undo2 size={18} className="shrink-0" /> Go back the same way</button>}{trackId && <button className="btn mb-2 w-full !bg-panel" onClick={() => void finishJourney().then(() => toast('Journey finished and saved')).catch(report)}>Finish this journey now</button>}</div>;
 }
 
 export function HistoryPanel() {
@@ -82,11 +83,12 @@ export function HistoryPanel() {
 }
 
 function JourneyCard({ t, color, stops, del }: { t: Track; color: string; stops: Stop[]; del: () => void }) {
-  const { units } = useSettings();
+  const { units } = useSettings(), [busy, setBusy] = useState(false);
   return (
     <section className="mx-4 mt-3 border-b border-line pb-3" aria-label={`Journey at ${clock(t.startedAt, t.tzOffset)}`}>
       <div className="flex items-center gap-2"><span className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: color }} /><button className="min-w-0 flex-1 text-left" onClick={() => void prompt('Name this journey', 'Name', t.name ?? '').then((n) => (n ? patch('track', t.id, { name: n }) : undefined))}><span className="num block truncate font-bold">{t.name ?? `${clock(t.startedAt, t.tzOffset)} to ${t.endedAt ? clock(t.endedAt, t.tzOffset) : 'now'}`}</span><span className="num block text-sm text-muted">{t.name && `${clock(t.startedAt, t.tzOffset)}, `}{formatDistance(t.distance, units)}, {onFoot(t) ? 'walking' : 'driving'} {formatDuration(t.movingMs)}{t.endPlace && `, to ${t.endPlace}`}</span></button>
         <button className="icon-btn !w-10" aria-label="Play this journey" onClick={() => ui({ replay: { trackId: t.id, t: t.startedAt, playing: true, rate: 1 }, snap: 0, follow: false })}><Play size={20} className="fill-current" /></button><button className="icon-btn !w-9 text-rec" aria-label="Delete this journey" onClick={del}><Trash2 size={17} /></button></div>
+      <button className="btn mt-2 w-full" disabled={busy} onClick={() => { setBusy(true); void trackPoints(t.id).then((p) => planBack(p, t.startPlace ?? undefined)).catch(report).finally(() => setBusy(false)); }}><Undo2 size={18} className="shrink-0" /> {onFoot(t) ? 'Walk' : 'Drive'} back the same way</button>
       <ol className="mt-1">{stops.map((s, i) => <StopRow key={s.id} s={s} n={i + 1} />)}</ol>
     </section>
   );

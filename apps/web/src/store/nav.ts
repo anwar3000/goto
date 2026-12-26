@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { formatDistance, haversine, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
+import { formatDistance, haversine, joinAt, joinRoutes, retraceRoute, routeFrom, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
 import { isNative, native } from '../lib/native.ts';
 import { onFix, useLoc } from '../lib/location.ts';
 import { getRoutes, planRoutes, withRoads } from '../lib/routing.ts';
@@ -33,16 +33,38 @@ export async function planDrive(to: Dest, via: (LatLon & { name: string })[] = [
   const more = await withRoads(routes), now = useUi.getState().routes; // the routes show at once, what they are like follows
   if (now?.routes === routes) ui({ routes: { ...now, routes: more } });
 }
+/** Back along a recorded journey to where it began, with the usual routes there as the alternative. */
+export async function planBack(recorded: TrackPoint[], name = 'where you started'): Promise<void> {
+  const path = retraceRoute(recorded);
+  if (!path) throw new Error('This journey is too short to follow back.');
+  await planPath(path, { ...path.points[path.points.length - 1], name });
+}
+async function planPath(path: Route, to: Dest): Promise<void> {
+  const fix = useLoc.getState().fix;
+  if (!fix) throw new Error('Waiting for your GPS position. Try again when the blue dot appears.');
+  const j = joinAt(path, fix), rest = routeFrom(path, j.along);
+  if (rest.distance < 60) throw new Error('You are already where this journey started.');
+  let mine = rest;
+  if (j.off > 150) try { mine = joinRoutes((await getRoutes([fix, rest.points[0]], false))[0], rest); } catch { throw new Error(`This path is ${formatDistance(j.off, settings().units)} away, and the road to it could not be loaded.`); }
+  ui({ routes: { routes: [mine], sel: 0, to, via: [], path }, poiId: null, found: [], replay: null, stats: false, section: 'map', snap: 1, follow: false });
+  // The recorded path needs no connection. The others join the list if they can be had.
+  const usual = await planRoutes([fix, to]).then((r) => r.routes.slice(0, 2), () => [] as Route[]), now = useUi.getState().routes;
+  if (now?.routes[0] !== mine || !usual.length) return;
+  const all = [mine, ...usual]; ui({ routes: { ...now, routes: all } });
+  const more = await withRoads(all), then = useUi.getState().routes;
+  if (then?.routes === all) ui({ routes: { ...then, routes: more } });
+}
 /** The same trip again, after changing what kind of route is wanted. The old routes stay in view until then. */
 export async function replan(): Promise<void> {
   const r = useUi.getState().routes; if (!r) return;
   ui({ routes: { ...r, busy: true } });
-  try { await planDrive(r.to, r.via, r.from); } catch (e) { const now = useUi.getState().routes; if (now) ui({ routes: { ...now, busy: false } }); throw e; }
+  try { await (r.path ? planPath(r.path, r.to) : planDrive(r.to, r.via, r.from)); } catch (e) { const now = useUi.getState().routes; if (now) ui({ routes: { ...now, busy: false } }); throw e; }
 }
 /** Other ways to the same place, during a drive. Guidance goes on along the old one until another is chosen. */
 export async function otherRoutes(): Promise<void> {
   const { route, to, via, progress } = useNav.getState();
-  if (route && to) await planDrive(to, via.filter((v) => routeProgress(route, v).along > (progress?.along ?? 0)));
+  if (route?.back && to) await planPath(routeFrom(route, progress?.along ?? 0), to);
+  else if (route && to) await planDrive(to, via.filter((v) => routeProgress(route, v).along > (progress?.along ?? 0)));
 }
 export function takeRoute(): void {
   const r = useUi.getState().routes; if (!r) return;
@@ -95,7 +117,8 @@ function step(p: TrackPoint) {
   if (!route || !to || arrived || (p.acc !== null && p.acc > 60)) return;
   const pr = routeProgress(route, p, progress?.along ?? 0);
   useNav.setState({ progress: pr });
-  if (haversine(p, to) < 40 || (pr.remaining < 25 && pr.offRoute < 40)) {
+  // A path that ends where it begins would be over at once if being near the end were enough.
+  if ((!route.back && haversine(p, to) < 40) || (pr.remaining < 25 && pr.offRoute < 40)) {
     say(`You have arrived at ${to.name}`);
     useNav.setState({ arrived: true });
     void patch('nav', useNav.getState().historyId, { endedAt: Date.now(), arrived: true });
@@ -143,7 +166,12 @@ async function changeDriveBack(to: Dest, via: NavState['via']) {
 async function reroute(p: TrackPoint, to: Dest) {
   lastReroute = Date.now(); useNav.setState({ rerouting: true });
   try {
-    const { via, route } = useNav.getState();
+    const { via, route, progress } = useNav.getState();
+    if (route?.back) { // back onto the recorded path a little further on, not off to the quickest road
+      const total = route.cum[route.cum.length - 1], on = joinAt(route, p, Math.min(total, progress?.along ?? 0)).along, rest = routeFrom(route, Math.min(Math.max(on, total - 1), on + 300)), [lead] = await getRoutes([p, rest.points[0]], false);
+      if (useNav.getState().route === route) { strayed = 0; spoken = ''; useNav.setState({ route: joinRoutes(lead, rest), progress: null }); say('Leading you back to your path.'); step(useLoc.getState().fix ?? p); }
+      return;
+    }
     const left = via.filter((v) => haversine(v, p) > 300 && (!route || routeProgress(route, v).along > (useNav.getState().progress?.along ?? 0)));
     const [r] = await getRoutes([p, ...left, to], false);
     if (useNav.getState().route) { strayed = 0; spoken = ''; useNav.setState({ route: r, via: left, progress: null }); say('New route.'); step(useLoc.getState().fix ?? p); }
