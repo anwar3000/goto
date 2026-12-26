@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart3, ChevronLeft, ChevronRight, Download, MapPinPlus, Pencil, Play, Trash2, Undo2 } from 'lucide-react';
+import { BarChart3, ChevronLeft, ChevronRight, Download, Play, Trash2, Undo2 } from 'lucide-react';
 import { onFoot, bboxOf, dayKey, formatDistance, formatDuration, trackDays, type Stop, type Track } from '@goto/shared';
 import { patch, saveMany, useData, useSettings, type Change } from '../store/data.ts';
 import { planBack } from '../store/nav.ts';
@@ -82,24 +82,32 @@ export function HistoryPanel() {
   );
 }
 
+/** "1:59 – 2:21 PM": the half of the day is said once when both times share it. */
+const between = (a: number, b: number | null, z: number) => { const x = clock(a, z), y = b ? clock(b, z) : ''; return !y ? x : `${x.slice(-3) === y.slice(-3) && / [AP]M$/i.test(x) ? x.slice(0, -3) : x} – ${y}`; };
+const shortDate = (t: number, z: number) => dateLabel(dayKey(t, z), { day: 'numeric', month: 'short' });
+
 function JourneyCard({ t, color, stops, del }: { t: Track; color: string; stops: Stop[]; del: () => void }) {
-  const { units } = useSettings(), [busy, setBusy] = useState(false);
+  const { units } = useSettings(), [busy, setBusy] = useState(false), back = `${onFoot(t) ? 'Walk' : 'Drive'} back`;
   return (
-    <section className="mx-4 mt-3 border-b border-line pb-3" aria-label={`Journey at ${clock(t.startedAt, t.tzOffset)}`}>
-      <div className="flex items-center gap-2"><span className="h-8 w-1.5 shrink-0 rounded-full" style={{ background: color }} /><button className="min-w-0 flex-1 text-left" onClick={() => void prompt('Name this journey', 'Name', t.name ?? '').then((n) => (n ? patch('track', t.id, { name: n }) : undefined))}><span className="num block truncate font-bold">{t.name ?? `${clock(t.startedAt, t.tzOffset)} to ${t.endedAt ? clock(t.endedAt, t.tzOffset) : 'now'}`}</span><span className="num block text-sm text-muted">{t.name && `${clock(t.startedAt, t.tzOffset)}, `}{formatDistance(t.distance, units)}, {onFoot(t) ? 'walking' : 'driving'} {formatDuration(t.movingMs)}{t.endPlace && `, to ${t.endPlace}`}</span></button>
-        <button className="icon-btn !w-10" aria-label="Play this journey" onClick={() => ui({ replay: { trackId: t.id, t: t.startedAt, playing: true, rate: 1 }, snap: 0, follow: false })}><Play size={20} className="fill-current" /></button><button className="icon-btn !w-9 text-rec" aria-label="Delete this journey" onClick={del}><Trash2 size={17} /></button></div>
-      <button className="btn mt-2 w-full" disabled={busy} onClick={() => { setBusy(true); void trackPoints(t.id).then((p) => planBack(p, t.startPlace ?? undefined)).catch(report).finally(() => setBusy(false)); }}><Undo2 size={18} className="shrink-0" /> {onFoot(t) ? 'Walk' : 'Drive'} back the same way</button>
-      <ol className="mt-1">{stops.map((s, i) => <StopRow key={s.id} s={s} n={i + 1} />)}</ol>
+    <section className="mx-3 mt-3 border-b border-line pb-3" aria-label={`Journey at ${clock(t.startedAt, t.tzOffset)}`}>
+      <button className="flex w-full items-stretch gap-2.5 text-left" title="Name this journey" onClick={() => void prompt('Name this journey', 'Name', t.name ?? '').then((n) => (n ? patch('track', t.id, { name: n }) : undefined))}>
+        <span className="w-1.5 shrink-0 rounded-full" style={{ background: color }} />
+        <span className="min-w-0 flex-1">{t.name && <span className="block truncate font-bold">{t.name}</span>}<span className="num block leading-snug font-bold whitespace-nowrap">{between(t.startedAt, t.endedAt, t.tzOffset)}</span><span className="num block text-xs text-muted">{shortDate(t.startedAt, t.tzOffset)}, {formatDistance(t.distance, units)}</span></span></button>
+      <div className="mt-2 flex gap-1.5"><button className="icon-btn !h-10 !w-10 rounded-lg bg-raised" aria-label="Play this journey" onClick={() => ui({ replay: { trackId: t.id, t: t.startedAt, playing: true, rate: 1 }, snap: 0, follow: false })}><Play size={18} className="fill-current" /></button>
+        <button className="btn !min-h-10 min-w-0 flex-1 !px-1 text-sm" aria-label={`${back} the same way`} disabled={busy} onClick={() => { setBusy(true); void trackPoints(t.id).then((p) => planBack(p, t.startPlace ?? undefined)).catch(report).finally(() => setBusy(false)); }}><Undo2 size={17} className="shrink-0" />{back}</button>
+        <button className="icon-btn !h-10 !w-10 text-rec" aria-label="Delete this journey" onClick={del}><Trash2 size={17} /></button></div>
+      <ol className="mt-1.5">{stops.map((s, i) => <StopRow key={s.id} s={s} n={i + 1} />)}</ol>
     </section>
   );
 }
+/** Tapping a stop shows it on the map and brings out what can be done with it. */
 function StopRow({ s, n }: { s: Stop; n: number }) {
-  const poi = useData((d) => (s.poiId ? d.poi[s.poiId] : undefined));
+  const poi = useData((d) => (s.poiId ? d.poi[s.poiId] : undefined)), [open, setOpen] = useState(false);
   return (
-    <li id={`stop-${s.id}`} className="flex items-start gap-2 py-1.5"><span className="num mt-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-ink pt-0.5 text-xs font-bold text-panel">{n}</span>
-      <button className="min-w-0 flex-1 text-left" onClick={() => mapApi.fly(s, 15)}><span className="line-clamp-2 leading-snug font-semibold">{poi?.name ?? stopName(s)}</span><span className="num block text-sm text-muted">Arrived {clock(s.arriveAt, s.tzOffset)}{s.departAt ? `, left ${clock(s.departAt, s.tzOffset)}` : ''}</span><span className="num block text-sm text-muted">{s.departAt ? `Stayed ${formatDuration(s.departAt - s.arriveAt)}` : 'Departure not recorded'}</span></button>
-      <button className="icon-btn !w-9" aria-label="Rename stop" onClick={() => void prompt('Rename stop', 'Name', s.name ?? stopName(s)).then((x) => (x ? patch('stop', s.id, { name: x }) : undefined))}><Pencil size={16} /></button>
-      {poi ? <button className="min-h-11 px-1 text-sm font-semibold underline" onClick={() => openPoi(poi.id)}>Open</button> : <button className="icon-btn !w-9" aria-label="Save stop as a place" onClick={() => void addPoi({ lat: s.lat, lon: s.lon, name: s.name ?? stopName(s), address: s.address, city: s.city, country: s.country, source: 'stop' }).then((p) => patch('stop', s.id, { poiId: p.id })).catch(report)}><MapPinPlus size={17} /></button>}
+    <li id={`stop-${s.id}`} className="py-1.5"><button className="flex w-full items-start gap-2.5 text-left" aria-label={`Stop ${n}, ${poi?.name ?? stopName(s)}`} aria-expanded={open} onClick={() => { if (!open) mapApi.fly(s, 15); setOpen(!open); }}><span className="num mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-ink pt-0.5 text-xs font-bold text-panel">{n}</span>
+      <span className="min-w-0 flex-1"><span className="line-clamp-2 text-sm leading-snug font-semibold break-words">{poi?.name ?? stopName(s)}</span><span className="num block leading-snug font-bold whitespace-nowrap">{between(s.arriveAt, s.departAt, s.tzOffset)}</span><span className="num block text-xs text-muted">{shortDate(s.arriveAt, s.tzOffset)}, {s.departAt ? formatDuration(s.departAt - s.arriveAt) : 'departure not recorded'}</span></span></button>
+      {open && <div className="mt-1.5 flex gap-1.5 pl-8.5"><button className="btn !min-h-10 min-w-0 flex-1 !px-1 text-sm" aria-label="Rename stop" onClick={() => void prompt('Rename stop', 'Name', s.name ?? stopName(s)).then((x) => (x ? patch('stop', s.id, { name: x }) : undefined))}>Rename</button>
+        {poi ? <button className="btn !min-h-10 min-w-0 flex-1 !px-1 text-sm" onClick={() => openPoi(poi.id)}>Open</button> : <button className="btn !min-h-10 min-w-0 flex-1 !px-1 text-sm" aria-label="Save stop as a place" onClick={() => void addPoi({ lat: s.lat, lon: s.lon, name: s.name ?? stopName(s), address: s.address, city: s.city, country: s.country, source: 'stop' }).then((p) => patch('stop', s.id, { poiId: p.id })).catch(report)}>Save</button>}</div>}
     </li>
   );
 }

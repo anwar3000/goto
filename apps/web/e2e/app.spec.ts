@@ -154,10 +154,10 @@ async function importGpx(page: Page) {
 
 test('history: calendar, stops, previous visits, replay, range and statistics', async ({ page }) => {
   await importGpx(page); await expand(page); await page.getByRole('button', { name: /20 December, 1 journey/ }).click();
-  const j = page.getByRole('region', { name: /^Journey at/ }); await expect(j).toContainText(/9\.0 km/); await expect(j).toContainText('Stayed 20 min');
+  const j = page.getByRole('region', { name: /^Journey at/ }); await expect(j).toContainText(/9\.0 km/); await expect(j).toContainText(/\d – \d+:\d\d [AP]M/); await expect(j).toContainText('20 Dec, 20 min');
   await expect(j).toContainText('MG Road', { timeout: 10000 }); await shot(page, 'history');
-  await j.getByRole('button', { name: 'Rename stop' }).first().click(); await page.getByLabel('Name', { exact: true }).fill('Hotel XYZ'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
-  await j.getByRole('button', { name: 'Save stop as a place' }).first().click(); await expect(j.getByRole('button', { name: 'Open' })).toBeVisible();
+  await j.getByRole('button', { name: /^Stop 1, / }).click(); await j.getByRole('button', { name: 'Rename stop' }).first().click(); await page.getByLabel('Name', { exact: true }).fill('Hotel XYZ'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await j.getByRole('button', { name: 'Save stop as a place' }).first().click(); await expect(j.getByRole('button', { name: 'Open' })).toBeVisible(); await shot(page, 'history-open');
   await j.getByRole('button', { name: 'Play this journey' }).click(); const r = page.getByRole('region', { name: 'Journey replay' }); const before = await r.innerText(); await page.waitForTimeout(500); expect(await r.innerText()).not.toBe(before);
   await r.getByRole('radio', { name: '10x' }).click(); await r.getByRole('button', { name: 'Pause' }).click(); await r.getByRole('slider').fill(String(Date.parse('2026-12-20T04:10:00Z'))); await expect(r).toContainText('Stopped at Hotel XYZ'); await shot(page, 'replay');
   await r.getByRole('button', { name: 'Close replay' }).click();
