@@ -20,9 +20,9 @@ page 'JSON.stringify({w:innerWidth,h:innerHeight,top:getComputedStyle(document.d
 page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record my journeys'
 page 'document.querySelector("[role=switch]").click()'; sleep 4
 adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: the switch starts the recording service"
- adb shell input keyevent KEYCODE_HOME; sleep 1
+ sleep 8; adb shell input keyevent KEYCODE_HOME; sleep 1
 adb shell am kill $P || true # as the system would for memory; a foreground service must survive it
-for i in $(seq 1 40); do adb emu geo fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 8.5+$i*0.0003}")" >/dev/null; sleep 1; done
+for i in $(seq 1 50); do adb emu geo fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 8.5+$i*0.0003}")" >/dev/null; sleep 1; done
 adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: still recording in the background"
 n=$(q "SELECT count(*) FROM points"); echo "points: $n"; [ "$n" -ge 20 ]
 [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%recording%'")" = 1 ]
@@ -34,7 +34,7 @@ page 'document.querySelector("[role=switch]").click()'; wait_for 'Stop recording
 
 for _ in $(seq 20); do [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%\\\"status\\\":\\\"done\\\"%'")" = 1 ] && break; sleep 2; done
 q "SELECT data FROM records WHERE type='track'"
-q "SELECT data FROM records WHERE type='track'" | python3 -c 'import json,sys; t=json.loads(sys.stdin.read()); assert t["status"]=="done" and 1000<t["distance"]<1500, t; print("ok: the app worked out %d m from what the service recorded" % t["distance"])'
+q "SELECT data FROM records WHERE type='track'" | python3 -c 'import json,sys; t=json.loads(sys.stdin.read()); assert t["status"]=="done" and 1200<t["distance"]<1800, t; print("ok: the app worked out %d m from what the service recorded" % t["distance"])'
 
 adb shell am start -a android.intent.action.VIEW -d "'geo:8.6,76.95?q=8.6,76.95(Lighthouse)'" $P; sleep 5
 [ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Lighthouse%'")" = 1 ]; echo "ok: a geo: link becomes a place"

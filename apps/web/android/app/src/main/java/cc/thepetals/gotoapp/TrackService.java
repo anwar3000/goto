@@ -117,7 +117,7 @@ public final class TrackService extends Service implements LocationListener {
             }
         } catch (RuntimeException | JSONException e) { Log.e(TAG, "a reading could not be stored", e); }
         last = f;
-        listen(!seg.isActive() ? 20000 : seg.stillFor(f.t) > 180000 ? 10000 : baseInterval);
+        listen(!seg.isActive() ? 10000 : seg.stillFor(f.t) > 180000 ? 10000 : baseInterval);
     }
     @Override public void onProviderEnabled(@NonNull String p) {}
     @Override public void onProviderDisabled(@NonNull String p) {}
