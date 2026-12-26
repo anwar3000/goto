@@ -105,9 +105,15 @@ jobs:
           cp "$RUNNER_TEMP"/out/*-trial.apk "$RUNNER_TEMP/goto-trial.apk"
           gh release create "$t" "$RUNNER_TEMP/goto-trial.apk" --prerelease --target "$GITHUB_SHA" --title "GoTo $t" --notes "For trying out only. It is not signed with the permanent key, so later versions will not install over it: sync first, then uninstall."
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.key.outputs.file
+        # Signed with the permanent key: once per version from main, or from a tag.
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && steps.key.outputs.file
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/out/* --generate-notes
+        run: |
+          t="v$(node -p "require('./package.json').version")"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs "$RUNNER_TEMP"/out/*.apk | grep SHA-256
+          gh release view "$t" >/dev/null 2>&1 && exit 0
+          cp "$RUNNER_TEMP"/out/goto-*.apk "$RUNNER_TEMP/out/goto.apk"
+          gh release create "$t" "$RUNNER_TEMP"/out/* --target "$GITHUB_SHA" --title "GoTo $t" --generate-notes
 
   phone:
     runs-on: ubuntu-latest
