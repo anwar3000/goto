@@ -109,9 +109,11 @@ export async function planRoutes(pts: LatLon[]): Promise<{ routes: Route[]; igno
   try { found = await vroutes(pts, 2, c, bigger(c)); } catch { return { routes: await engine().route(pts, true), ignored: picky(c) }; }
   // The other profile adds a choice when there are few, and lets the two be compared when bigger roads are wanted.
   if (bigger(c) || distinctRoutes(found).length < 3) { const more = await vroutes(pts, 0, c, !bigger(c)).catch(() => []); found = bigger(c) ? [found[0], ...more, ...found.slice(1)] : [...found, ...more]; }
-  let routes = distinctRoutes(found);
+  // Steering away from tolls can miss a quicker road that has none anyway, so the ordinary answers are looked through too.
+  if (c.avoidTolls) { const usual = await vroutes(pts, 2, { ...c, avoidTolls: false }, bigger(c)).catch(() => []); found = [found[0], ...usual.filter((r) => !r.toll), ...found.slice(1)]; }
+  let routes = distinctRoutes(found, 5);
   if (bigger(c)) routes = await withRoads(routes, 8000);
-  return { routes: rankRoutes(routes, c), ignored: false };
+  return { routes: rankRoutes(routes, c).slice(0, 3), ignored: false };
 }
 /** Adds what kinds of road each route uses. Asks one at a time, as the public service requests; a route it cannot answer for stays as it was. */
 export async function withRoads(routes: Route[], limit = 20000): Promise<Route[]> {
