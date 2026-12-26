@@ -19,11 +19,12 @@ Version 0.1.0. "Tested" says what actually ran. Nothing here is a placeholder.
 | Sync: offline queue, resume, no duplicates, conflicts archived, second device, deletion | Server tests on PostGIS, two browsers |
 | Accounts, password change, account deletion, data kept apart between users | Server tests |
 | Backup file and restore in the app; nightly server backup with a real test restore | Browser; Docker Compose run in CI |
-| Android: background service, SQLite, native upload, boot restart, share and geo: links, spoken directions | Compiled in CI; journey splitting unit tested; storage adapter tested on SQLite. **Not yet run on a phone** |
+| Android: background recording, SQLite, Add place from the notification, geo: links | On an emulated Android 15 phone in CI, through the app's own buttons: a 1,668 m simulated drive recorded with the app in the background came out as 1,667 m |
+| Android: native upload, restart after reboot, spoken directions, sharing from other apps | Compiled only. **Not yet run** |
 
 ## To check on the real Fold 7
 
-These need the phone, a road and your server. Until then, treat them as unproven.
+These need the phone, a road and your server. An emulator cannot prove them, so until then treat them as unproven.
 
 1. Recording for an hour with the screen off, and overnight with Samsung's battery saver.
 2. Recording after a restart, and after a battery that died mid-journey.
