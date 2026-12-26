@@ -21,7 +21,9 @@ Keep the file and password somewhere safe and never commit them: this repository
 
 ## Get the APK
 
-Every push builds one: Actions → the latest run → Artifacts → `goto-android`.
+Until the permanent key is set up, download the trial `goto-trial.apk` from the repository's [Releases](https://github.com/anwar3000/goto/releases) page. No sign-in needed.
+
+Every push also builds one, for signed-in users on a computer: Actions → the latest run → Artifacts → `goto-android` (a ZIP with the APK inside).
 
 For a release that the app can find with Settings → Check for an update, raise `version` in `package.json`, commit, then:
 

@@ -91,6 +91,15 @@ jobs:
           cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/goto-$v.aab" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with: { name: goto-android, path: '${{ runner.temp }}/out' }
+      - name: Publish a trial download
+        # One per version, as a pre-release, so the link stays put and the in-app update check ignores it.
+        if: github.ref == 'refs/heads/main' && !steps.key.outputs.file
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          t="v$(node -p "require('./package.json').version")-trial"
+          gh release view "$t" >/dev/null 2>&1 && exit 0
+          cp "$RUNNER_TEMP"/out/*-trial.apk "$RUNNER_TEMP/goto-trial.apk"
+          gh release create "$t" "$RUNNER_TEMP/goto-trial.apk" --prerelease --target "$GITHUB_SHA" --title "GoTo $t" --notes "For trying out only. It is not signed with the permanent key, so later versions will not install over it: sync first, then uninstall."
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v') && steps.key.outputs.file
         env: { GH_TOKEN: '${{ github.token }}' }
