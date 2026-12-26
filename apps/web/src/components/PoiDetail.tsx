@@ -12,6 +12,7 @@ import { folderPath, shrinkPhoto } from '../lib/files.ts';
 import { clock, dayName } from '../lib/format.ts';
 import { Badge } from './Icons.tsx';
 import { Modal } from './Dialogs.tsx';
+import { WebPhotos } from './WebPhotos.tsx';
 import { FolderPicker, LookPicker } from './PlacesPanel.tsx';
 
 export async function copy(text: string, what: string) { try { await navigator.clipboard.writeText(text); toast(`${what} copied`); } catch { toast('Copying is blocked here. Press and hold the text instead.', 'error'); } }
@@ -82,6 +83,7 @@ export function PoiDetail({ id }: { id: string }) {
       <h3 className="mt-6 mb-2">Photos and voice notes</h3>
       <div className="grid grid-cols-3 gap-2">{mine.map((m) => <MediaItem key={m.id} m={m} />)}</div>
       <div className="mt-2 grid gap-2 @[260px]:grid-cols-2"><label className="btn"><Camera size={18} /> Photo<input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => void addPhotos(id, e.target.files)} /></label><VoiceButton poiId={id} /></div>
+      <h3 className="mt-6 mb-2">Photos from the web</h3><WebPhotos of={p} ask />
       <h3 className="mt-6 mb-1">Previous visits</h3>
       {visits.length ? <ol className="divide-y divide-line">{visits.map((v) => <li key={v.stopId} className="num py-2"><span className="font-semibold">{dayName(v.arriveAt, v.tzOffset)}</span><span className="block text-sm text-muted">Arrived {clock(v.arriveAt, v.tzOffset)}{v.departAt ? `, left ${clock(v.departAt, v.tzOffset)}, stayed ${formatDuration(v.departAt - v.arriveAt)}` : ', departure not recorded'}</span></li>)}</ol> : <p className="text-muted">None recorded. Visits appear here when you stop at this place while recording a journey.</p>}
       <button className="btn mt-6 text-rec" onClick={() => void deletePois([id])}><Trash2 size={18} /> Delete place</button>

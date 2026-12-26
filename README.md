@@ -47,6 +47,7 @@ None needs a key. All can be replaced in Settings, including with your own serve
 | Search | Photon (komoot) | Your search text and the map centre, rounded to about 1 km |
 | Addresses | Nominatim | Position of each stop and new place. Can be turned off for stops |
 | Nearby places | Overpass API | The area you search |
+| Photos of places | Wikimedia Commons | Name and position of a place, when you open its photos or a search result |
 | Routes | OSRM by FOSSGIS; Valhalla, GraphHopper | Start and destination |
 | Google maps and traffic | Off. Needs your own Map Tiles API key | The area you look at |
 

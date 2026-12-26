@@ -11,6 +11,7 @@ import { lookOf, matches, openPoi } from '../lib/pois.ts';
 import { addPoi } from './AddPlace.tsx';
 import { Badge, ICONS } from './Icons.tsx';
 import { Empty } from './Dialogs.tsx';
+import { WebPhotos } from './WebPhotos.tsx';
 import { FolderPicker } from './PlacesPanel.tsx';
 
 /** Opens a shared or pasted link: straight to a saved place when it holds a position, otherwise to a search or the map. */
@@ -32,6 +33,12 @@ async function manual(why: string) {
 export function showFound(found: Found[], title: string) {
   ui({ found, foundTitle: title, foundSel: null, poiId: null, routes: null, snap: 1, section: 'map', follow: false });
   const b = found.length === 1 && found[0].bbox ? found[0].bbox : bboxOf(found); if (b) mapApi.fit(b, 15);
+}
+
+/** Opens one result in the panel, with the rest one step back. */
+export function openFound(list: Found[], title: string, r: Found) {
+  ui({ found: list, foundTitle: title, foundSel: r.id, poiId: null, routes: null, snap: 1, section: 'map', follow: false });
+  if (r.bbox) mapApi.fit(r.bbox, 15); else mapApi.fly(r, 15);
 }
 
 export function SearchBox({ children }: { children?: React.ReactNode }) {
@@ -62,7 +69,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
           {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">Find in this part of the map</p><div className="flex flex-wrap gap-2 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="chip" onClick={() => void kind(k)}><I size={16} />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
           {direct && <button className="row font-semibold" onClick={() => { const t = q; close(); void takeLocation(t).catch(report); }}><MapPin size={20} className="shrink-0" />{parsed.kind === 'coords' ? `Save ${parsed.name ?? formatCoords(parsed)}` : 'Open this map link and save the place'}</button>}
           {mine.map((p) => <button key={p.id} className="row" onClick={() => { close(); openPoi(p.id); }}><Badge {...lookOf(p, cats)} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="block truncate text-sm text-muted">{p.address ?? 'Saved place'}</span></span></button>)}
-          {res.map((r) => <button key={r.id} className="row" onClick={() => { close(); showFound([r], r.name); ui({ foundSel: r.id }); }}><MapPin size={22} className="mx-0.5 shrink-0 text-info" /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.name}</span><span className="block truncate text-sm text-muted">{r.address}</span></span><span className="num text-sm text-muted">{mapApi.center() && formatDistance(haversine(mapApi.center()!, r), units)}</span></button>)}
+          {res.map((r) => <button key={r.id} className="row" onClick={() => { const t = q; close(); openFound(res, t, r); }}><MapPin size={22} className="mx-0.5 shrink-0 text-info" /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.name}</span><span className="block truncate text-sm text-muted">{r.address}</span></span><span className="num text-sm text-muted">{mapApi.center() && formatDistance(haversine(mapApi.center()!, r), units)}</span></button>)}
           {state === 'busy' && <p className="px-3 py-3 text-muted">Searching</p>}{state === 'none' && !mine.length && <Empty title="Nothing found">Check the spelling, or paste a map link.</Empty>}{!['idle', 'busy', 'none'].includes(state) && <p className="px-3 py-3 text-rec">{state}</p>}
         </div>
       )}
@@ -84,6 +91,7 @@ export function FoundPanel() {
     <div className="px-4 pb-6"><div className="flex items-start"><button className="icon-btn -ml-3" aria-label="Back to results" onClick={() => ui(found.length > 1 ? { foundSel: null } : { found: [], foundSel: null, snap: 0 })}><ArrowLeft /></button><div className="min-w-0 pt-2"><h2 className="text-xl leading-tight">{sel.name}</h2><p className="selectable text-muted">{sel.address}</p>{sel.id.startsWith('held:') && <p className="num text-sm text-muted">{formatCoords(sel)}</p>}</div></div>
       <button className="plate my-3 flex min-h-14 w-full items-center justify-center gap-3 text-lg font-extrabold" onClick={() => void planDrive({ lat: sel.lat, lon: sel.lon, name: sel.name }).catch(report)}><Navigation className="fill-white" />GoTo</button>
       <div className="grid grid-cols-2 gap-2"><button className="btn btn-go" onClick={() => setSaving([sel])}>Save place</button><button className="btn" onClick={() => { if (sel.bbox) mapApi.fit(sel.bbox); else mapApi.fly(sel, 13); ui({ found: [], foundSel: null, snap: 0 }); toast('Tap the search box to find hotels, chargers and more in this area.', 'info'); }}>Explore here</button></div>
+      <div className="mt-4"><WebPhotos of={sel} /></div>
       {saving && <FolderPicker title="Save in folder" onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );
   return (

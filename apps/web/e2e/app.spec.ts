@@ -252,3 +252,21 @@ test('places coming up while driving, and switching to one', async ({ page }) =>
   expect((await recs(page, 'nav')).map((n) => n.name).sort()).toEqual(['Airport', 'Palkulangara Temple Road']);
   await near.getByLabel('Places to show').selectOption('hotel'); await expect(near).toContainText('Hotel One');
 });
+
+test('search in the left panel, with photos', async ({ page }) => {
+  await tab(page, 'Places').click(); await page.getByRole('searchbox', { name: 'Search my places and the map' }).fill('Temple');
+  const map = page.getByRole('region', { name: 'On the map' }); await map.getByRole('button', { name: /Attukal Temple/ }).click();
+  const photos = page.getByRole('region', { name: 'Photos from the web' }); await expect(photos.getByRole('button', { name: 'Photo 1 of 2' })).toBeVisible(); await expect(photos).toContainText('Taken within 250 m'); await page.waitForTimeout(500); await expand(page); await shot(page, 'photos');
+  await photos.getByRole('button', { name: 'Photo 1 of 2' }).click(); const d = page.getByRole('dialog'); await expect(d).toContainText('Photo: Ebin Sam, CC BY 2.0'); await d.getByRole('button', { name: 'Next photo' }).click(); await page.waitForTimeout(200); await shot(page, 'photo'); await d.getByRole('button', { name: 'Close' }).click();
+  expect(await page.evaluate(() => (window as any).__bad)).toBeUndefined(); // text from the web never runs as code
+  await page.getByRole('button', { name: 'Back to results' }).click(); await expect(page.getByRole('button', { name: /Temple Junction/ })).toBeVisible(); // the other results are still there
+});
+
+test('searching while driving', async ({ page }) => {
+  await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 }); if (!isFold()) await page.setViewportSize({ width: 749, height: 800 });
+  await search(page).fill('Airport'); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click(); await page.getByRole('button', { name: 'Start navigation' }).click();
+  const near = page.getByRole('region', { name: 'Nearby places' }); if (isFold()) await near.getByRole('button', { name: 'Search for a place' }).click();
+  await near.getByLabel('Search for a place to go').fill('Temple'); await near.getByRole('button', { name: /Temple Junction/ }).click(); await expect(near.getByRole('button', { name: 'Go here' })).toBeVisible(); await near.getByRole('button', { name: 'View photos' }).click(); await expect(near.getByRole('button', { name: 'Photo 2 of 2' })).toBeVisible(); await page.waitForTimeout(700); await shot(page, 'drivesearch');
+  await near.getByRole('button', { name: 'Clear search' }).click(); await near.getByLabel('Places to show').selectOption('hotel'); await expect(near).toContainText('Hotel One'); // back to browsing by kind
+  await near.getByLabel('Search for a place to go').fill('8.53, 76.94'); await near.getByRole('button', { name: /Selected spot/ }).click(); await near.getByRole('button', { name: 'Go here' }).click(); await expect(page.getByText('Now going to Selected spot')).toBeVisible();
+});

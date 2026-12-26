@@ -1,13 +1,16 @@
 import { createContext, useContext, useMemo, useState } from 'react';
 import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useDraggable, useDroppable, pointerWithin, rectIntersection, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core';
 import { ArrowUpDown, ChevronDown, ChevronRight, Eye, EyeOff, FolderPlus, GripVertical, ListChecks, MoreVertical, Star, Trash2, FolderInput, X, Download, Upload } from 'lucide-react';
-import { formatDistance, type Category, type Poi } from '@goto/shared';
+import { formatDistance, haversine, type Category, type Poi } from '@goto/shared';
 import { patch, save, saveMany, useData, useSettings, type Change } from '../store/data.ts';
 import { confirm, prompt, report, setPrefs, toast, ui, useUi, type SortMode } from '../store/ui.ts';
 import { UNCAT, childrenOf, deletePois, descendants, inFolder, lookOf, matches, openPoi, sortPois, toggleFavorite, useDistances, useReference, type Distances } from '../lib/pois.ts';
 import { exportPlaces, folderPath, type Format } from '../lib/files.ts';
 import { Badge, COLORS, ICONS } from './Icons.tsx';
 import { Empty, Modal } from './Dialogs.tsx';
+import { useMapSearch } from '../lib/usesearch.ts';
+import { mapApi } from '../lib/mapapi.ts';
+import { openFound } from './Search.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 
 const SORTS: [SortMode, string][] = [['nearest', 'Nearest first'], ['farthest', 'Farthest first'], ['road', 'Nearest by road'], ['az', 'Name, A to Z'], ['za', 'Name, Z to A'], ['manual', 'My own order']];
@@ -156,7 +159,7 @@ export function PlacesPanel({ favorites = false }: { favorites?: boolean }) {
     <C.Provider value={{ dist, selecting, picked, q, byFolder, edit: setEditing, toggle: (id) => setPicked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; }) }}>
       <DndContext sensors={sensors} collisionDetection={under} onDragStart={(e) => setDragging(e.active.data.current?.poi?.name ?? e.active.data.current?.cat?.name)} onDragCancel={() => setDragging(null)} onDragEnd={(e) => void drop(e).catch(report)}>
         <div className="sticky top-0 z-10 border-b border-line bg-panel px-2 pt-1 pb-2">
-          <input className="field" type="search" placeholder={favorites ? 'Find a favorite' : 'Find a saved place'} aria-label="Find a saved place" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="field" type="search" placeholder={favorites ? 'Find a favorite' : 'Search places'} aria-label={favorites ? 'Find a favorite' : 'Search my places and the map'} value={q} onChange={(e) => setQ(e.target.value)} />
           {selecting ? (
             <div className="mt-1 flex items-center"><span className="num flex-1 pl-2 font-semibold">{picked.size} selected</span>
               <button className="icon-btn" aria-label="Move selected" disabled={!picked.size} onClick={() => setDialog('move')}><FolderInput size={20} /></button><button className="icon-btn text-rec" aria-label="Delete selected" disabled={!picked.size} onClick={() => void deletePois([...picked]).then((ok) => ok && stopSelecting())}><Trash2 size={20} /></button>
@@ -172,9 +175,10 @@ export function PlacesPanel({ favorites = false }: { favorites?: boolean }) {
         </div>
         {favorites ? (sorted.length ? sorted.map((p) => <PoiRow key={p.id} p={p} />) : <Empty title={q ? 'No favorite matches that' : 'No favorites yet'}>Open a place and tap the star to keep it here.</Empty>) : (
           <div role="tree" aria-label="Places" className="pb-4">
-            {q && !sorted.length && <Empty title="No saved place matches that">Search the map to look beyond your own places.</Empty>}
+            {q && !sorted.length && <p className="px-3 py-3 text-sm text-muted">None of your saved places match.</p>}
             {childrenOf(cats, null).map((c) => <FolderRow key={c.id} c={c} depth={0} />)}
-            <Uncategorized pois={uncat} />
+            {(!q || uncat.length > 0) && <Uncategorized pois={uncat} />}
+            {q && <OnTheMap q={q} />}
           </div>
         )}
         <DragOverlay dropAnimation={null}>{dragging && <div className="w-max rounded-lg bg-ink px-3 py-2 font-semibold text-panel shadow-lg">{dragging}</div>}</DragOverlay>
@@ -194,6 +198,14 @@ export function PlacesPanel({ favorites = false }: { favorites?: boolean }) {
       )}
     </C.Provider>
   );
+}
+/** The same search, beyond what is saved. */
+function OnTheMap({ q }: { q: string }) {
+  const { results, state, error } = useMapSearch(q, true, mapApi.center), ref = useReference(), { units } = useSettings();
+  if (state === 'idle' && !results.length) return null;
+  return <section aria-label="On the map" className="mt-2 border-t border-line"><h3 className="px-3 pt-3 pb-1 text-sm">On the map</h3>
+    {state === 'busy' && <p className="px-3 py-2 text-sm text-muted">Searching</p>}{state === 'none' && <p className="px-3 py-2 text-sm text-muted">Nothing found. Check the spelling, or paste a map link.</p>}{state === 'error' && <p className="px-3 py-2 text-sm text-rec">{error}</p>}
+    {results.map((r) => <button key={r.id} className="row border-b border-line py-1.5" onClick={() => openFound(results, q.trim(), r)}><Badge icon={r.kind && ICONS[r.kind] ? r.kind : 'pin'} color="#1D5FA8" size={26} /><span className="min-w-0 flex-1"><span className="line-clamp-2 leading-tight font-semibold">{r.name}</span><span className="line-clamp-2 text-xs text-muted">{r.address}</span></span>{ref && <span className="num shrink-0 text-xs text-muted">{formatDistance(haversine(ref, r), units)}</span>}</button>)}</section>;
 }
 function Uncategorized({ pois }: { pois: Poi[] }) {
   const d = useDroppable({ id: `into:${UNCAT}`, data: { into: UNCAT } }), open = useUi((s) => !s.prefs.expanded.includes('-uncat')), exp = useUi((s) => s.prefs.expanded);

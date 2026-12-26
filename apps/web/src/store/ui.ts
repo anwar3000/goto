@@ -5,7 +5,7 @@ export type Section = 'map' | 'places' | 'trips' | 'history' | 'favorites' | 'se
 export type SortMode = 'nearest' | 'farthest' | 'az' | 'za' | 'manual' | 'road';
 export type RefPoint = 'gps' | 'map' | string; // string = a place id
 export type MapStyleId = 'auto' | 'osm' | 'satellite' | 'terrain' | 'google' | 'google-sat' | 'google-terrain';
-export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; bbox?: [number, number, number, number] }
+export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; bbox?: [number, number, number, number] }
 export interface ShownTrack { id: string; color: string; points: TrackPoint[] }
 
 interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; useSmallStep: boolean }
