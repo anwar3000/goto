@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GoTo</string>
+    <string name="title_activity_main">GoTo</string>
+    <string name="package_name">cc.thepetals.gotoapp</string>
+    <string name="custom_url_scheme">cc.thepetals.gotoapp</string>
+</resources>

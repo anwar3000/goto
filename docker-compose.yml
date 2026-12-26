@@ -1,0 +1,33 @@
+name: goto
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment: { POSTGRES_USER: goto, POSTGRES_DB: goto, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run deploy/install.sh first}" }
+    volumes: ["db:/var/lib/postgresql/data"]
+    # No ports: the database can only be reached by the two services below.
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U goto -d goto"], interval: 10s, timeout: 5s, retries: 12 }
+
+  app:
+    build: { context: ., args: { GIT_SHA: "${GIT_SHA:-local}" } }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      GOTO_USERNAME: "${GOTO_USERNAME:-}"
+      GOTO_PASSWORD: "${GOTO_PASSWORD:-}"
+      MEDIA_MAX_MB: "${MEDIA_MAX_MB:-25}"
+    volumes: ["data:/data"]
+    ports: ["${BIND:-0.0.0.0}:4055:4055"]
+
+  backup:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment: { PGHOST: db, PGUSER: goto, PGDATABASE: goto, PGPASSWORD: "${POSTGRES_PASSWORD}", BACKUP_HOUR: "${BACKUP_HOUR:-2}", TZ: "${TZ:-Asia/Kolkata}" }
+    volumes: ["./deploy/backup.sh:/backup.sh:ro", "data:/data:ro", "${BACKUP_DIR:-./backups}:/backups"]
+    entrypoint: ["bash", "/backup.sh", "loop"]
+
+volumes:
+  db:
+  data:

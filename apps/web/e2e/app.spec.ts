@@ -84,7 +84,8 @@ test('folders, sorting, drag and drop, and confirmed deletes', async ({ page }) 
   await expect(hotels).toContainText('by road');
   await page.getByRole('button', { name: 'Move Loose' }).scrollIntoViewIfNeeded();
   const h = (await page.getByRole('button', { name: 'Move Loose' }).boundingBox())!, t = (await hotels.getByRole('button', { name: /^Hotels/ }).boundingBox())!;
-  await page.mouse.move(h.x + 10, h.y + 10); await page.mouse.down(); await page.mouse.move(h.x, h.y - 20, { steps: 4 }); await page.mouse.move(t.x + 60, t.y + 24, { steps: 12 }); await page.mouse.up();
+  await page.mouse.move(h.x + 10, h.y + 10); await page.mouse.down(); await page.mouse.move(h.x, h.y - 20, { steps: 4 }); await page.mouse.move(t.x + 60, Math.max(t.y, 200) + 24, { steps: 12 }); await page.waitForTimeout(400);
+  const now = (await hotels.getByRole('button', { name: /^Hotels/ }).boundingBox())!; await page.mouse.move(now.x + 60, now.y + 24, { steps: 4 }); await page.mouse.up(); // the list may have scrolled under the finger
   await expect(page.getByText('Moved to Hotels')).toBeVisible(); await expect(hotels.getByRole('group')).toContainText('Loose');
   await shot(page, 'places');
   await page.getByRole('button', { name: 'New folder' }).click(); await page.getByLabel('Name', { exact: true }).fill('Kerala'); await page.getByRole('button', { name: 'Create folder' }).click(); await expect(page.getByRole('treeitem', { name: 'Kerala' })).toBeVisible();
