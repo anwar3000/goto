@@ -6,7 +6,7 @@ B=/backups; T=goto_restore_test
 
 verify() { # a backup only counts once it has been restored and holds as many rows as it should
   local file=$1 want=$2 got
-  psql -qd postgres -c "DROP DATABASE IF EXISTS $T" -c "CREATE DATABASE $T" || return 1
+  PGOPTIONS=--client-min-messages=warning psql -qd postgres -c "DROP DATABASE IF EXISTS $T" -c "CREATE DATABASE $T" || return 1
   pg_restore -d $T --no-owner --exit-on-error "$file" || return 1
   got=$(count $T) || return 1
   psql -qd postgres -c "DROP DATABASE $T"
@@ -14,7 +14,7 @@ verify() { # a backup only counts once it has been restored and holds as many ro
   [ "$got" -ge "$want" ] || { echo "restored $got rows, expected at least $want"; return 1; }
 }
 count() { psql -Atd "$1" -c "SELECT (SELECT count(*) FROM sync_records) + (SELECT count(*) FROM gps_track_points)"; }
-keep() { ls -1t "$B/$1"/*.dump 2>/dev/null | tail -n +"$(($2 + 1))" | xargs -r rm --; }
+keep() { { ls -1t "$B/$1"/*.dump 2>/dev/null || true; } | tail -n +"$(($2 + 1))" | xargs -r rm --; }
 
 once() {
   mkdir -p $B/daily $B/weekly $B/monthly $B/media
