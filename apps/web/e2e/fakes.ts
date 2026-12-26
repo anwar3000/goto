@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 /** Stand-ins for the public map services, so tests are repeatable and never load other people's servers. */
 export async function fakes(page: Page, o: { down?: boolean } = {}) {
+  await page.addInitScript(() => { if (!localStorage.getItem('goto.prefs')) localStorage.setItem('goto.prefs', '{"welcomed":true}'); });
   await page.route(/^https:\/\//, async (r) => {
     const u = new URL(r.request().url());
     if (o.down) return r.abort();

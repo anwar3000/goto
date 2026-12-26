@@ -13,6 +13,7 @@ const lite = await PGlite.create({ extensions: { postgis }, parsers: { [types.IN
 const db: Db = { query: (s, p) => lite.query(s, p as any[]) as any, tx: (fn) => lite.transaction((t) => fn({ query: (s, p) => t.query(s, p as any[]) as any })) as any, script: async (s) => { await lite.exec(s); }, close: () => lite.close() };
 await migrate(db, join(import.meta.dirname, '../../server/migrations'));
 for (const u of ['fold', 'unfolded', 'other']) await createUser(db, u, 'test-password');
+await db.query("UPDATE users SET is_admin = username IN ('fold', 'unfolded')"); // one owner for each screen size
 const app = await buildApp(db, { port: 0, host: '', databaseUrl: '', dataDir: mkdtempSync(join(tmpdir(), 'goto-e2e-')), webDir: join(import.meta.dirname, '../dist'), trustProxy: false, version: 'e2e', mediaMaxBytes: 1e7 });
 await app.listen({ port: 4155, host: '127.0.0.1' });
 console.log('ready');

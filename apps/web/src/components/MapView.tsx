@@ -74,7 +74,7 @@ export function MapView({ dark }: { dark: boolean }) {
     }
     function drawLines() {
       const { routes, tracks, stops } = useUi.getState(), nav = useNav.getState();
-      const rs = nav.route && !routes ? [...nav.alts.map((a, i) => line(a.route.points, { main: 0, i })), line(nav.route.points, { main: 1, i: -1 })] : routes ? routes.routes.map((r, i) => line(r.points, { main: i === routes.sel ? 1 : 0, i })).sort((a, b) => (a.properties as any).main - (b.properties as any).main) : [];
+      const rs = nav.route && !routes ? [...(useUi.getState().altsOpen ? nav.alts : []).map((a, i) => line(a.route.points, { main: 0, i })), line(nav.route.points, { main: 1, i: -1 })] : routes ? routes.routes.map((r, i) => line(r.points, { main: i === routes.sel ? 1 : 0, i })).sort((a, b) => (a.properties as any).main - (b.properties as any).main) : [];
       src('route')?.setData(fc(rs));
       src('route-ends')?.setData(fc([...(nav.route && !routes ? [...nav.via, nav.to!] : routes ? [...routes.via, routes.to] : [])].map((p, i, a) => pt(p, { n: i === a.length - 1 ? '' : String(i + 1), last: i === a.length - 1 ? 1 : 0 }))));
       src('tracks')?.setData(fc(tracks.filter((t) => t.points.length > 1).map((t) => line(t.points, { color: t.color, id: t.id }))));
@@ -141,7 +141,7 @@ export function MapView({ dark }: { dark: boolean }) {
       useData.subscribe((s, o) => { if (s.poi !== o.poi || s.category !== o.category) drawPois(); }),
       useUi.subscribe((s, o) => {
         if (s.poiId !== o.poiId || s.found !== o.found || s.foundSel !== o.foundSel) drawPois();
-        if (s.routes !== o.routes || s.tracks !== o.tracks || s.stops !== o.stops) drawLines();
+        if (s.altsOpen !== o.altsOpen || s.routes !== o.routes || s.tracks !== o.tracks || s.stops !== o.stops) drawLines();
         if (s.replay !== o.replay || s.tracks !== o.tracks) drawCar();
         if (s.follow && !o.follow && useNav.getState().route) drawMe();
       }),

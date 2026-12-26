@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, MapPin, Search as SearchIcon, X } from 'lucide-react';
 import { bboxOf, formatCoords, formatDistance, haversine, parseLocation } from '@goto/shared';
-import { newPoi, save, saveMany, useData, useSettings, type Change } from '../store/data.ts';
+import { newPoi, save, saveMany, settings, useData, useSettings, type Change } from '../store/data.ts';
 import { pickOnMap, report, toast, ui, useUi, type Found } from '../store/ui.ts';
 import { useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { mapApi } from '../lib/mapapi.ts';
-import { KINDS, discoverNear, geocode, geocodeLoose, reverse, understand } from '../lib/places.ts';
+import { KINDS, areaText, discover, discoverArea, geocode, geocodeArea, geocodeLoose, reverse, understand } from '../lib/places.ts';
 import { lookOf, matches, openPoi } from '../lib/pois.ts';
 import { addPoi } from './AddPlace.tsx';
 import { Badge, ICONS } from './Icons.tsx';
@@ -55,12 +55,6 @@ export function openFound(list: Found[], title: string, r: Found) {
   if (r.bbox) mapApi.fit(r.bbox, 15); else mapApi.fly(r, 15);
 }
 
-/** Near you while you are on the part of the map in view, otherwise near its middle: that is how a far city is explored. */
-function searchFrom(): { c: { lat: number; lon: number }; me: boolean } | null {
-  const b = mapApi.bounds(), c = mapApi.center(), f = useLoc.getState().fix; if (!b || !c) return null;
-  const me = !!f && f.lon > b[0] && f.lon < b[2] && f.lat > b[1] && f.lat < b[3];
-  return { c: me ? { lat: f!.lat, lon: f!.lon } : c, me };
-}
 export function SearchBox({ children }: { children?: React.ReactNode }) {
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [res, setRes] = useState<Found[]>([]), [state, setState] = useState<'idle' | 'busy' | 'none' | string>('idle'), input = useRef<HTMLInputElement>(null);
   const poi = useData((s) => s.poi), cats = useData((s) => s.category), { units } = useSettings();
@@ -68,17 +62,18 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
   useEffect(() => {
     setRes([]); if (!open || direct || q.trim().length < 3) { setState('idle'); return; }
     const ab = new AbortController(); setState('busy');
-    const t = setTimeout(() => geocode(q.trim(), mapApi.center(), ab.signal).then((r) => { setRes(r); setState(r.length ? 'idle' : 'none'); }).catch((e) => { if (!ab.signal.aborted) setState(e.message); }), 450);
+    const t = setTimeout(() => geocodeArea(q.trim(), mapApi.bounds(), mapApi.center(), useLoc.getState().fix, ab.signal).then((r) => { setRes(r); setState(r.length ? 'idle' : 'none'); }).catch((e) => { if (!ab.signal.aborted) setState(e.message); }), 450);
     return () => { clearTimeout(t); ab.abort(); };
   }, [q, open, direct]);
   const close = () => { setOpen(false); setQ(''); input.current?.blur(); };
   const kind = async (k: (typeof KINDS)[number]) => {
-    const b = mapApi.bounds(), c = searchFrom()?.c; if (!b || !c) return;
-    close(); toast(`Looking for ${k.label.toLowerCase()} nearby`, 'info');
+    const b = mapApi.bounds(), c = mapApi.center(), me = useLoc.getState().fix; if (!b || !c) return;
+    close(); toast(`Looking for ${k.label.toLowerCase()} ${areaText()}`, 'info');
     try {
-      const f = await discoverNear(k, b, c); if (!f.length) return toast(`No ${k.label.toLowerCase()} on the map within 25 km.`, 'info');
+      const { found: f, widened } = await discoverArea(k, b, c, me); if (!f.length) return toast(`No ${k.label.toLowerCase()} ${settings().searchKm ? areaText() : 'within 25 km'}.`, 'info');
+      if (widened) toast(`No ${k.label.toLowerCase()} in view. These are the nearest.`, 'info');
       ui({ found: f, foundTitle: k.label, foundSel: null, poiId: null, routes: null, snap: 1, section: 'map', follow: false });
-      if (f.filter((p) => p.lon > b[0] && p.lon < b[2] && p.lat > b[1] && p.lat < b[3]).length < 3) { const x = bboxOf([c, ...f.slice(0, 6)]); if (x) mapApi.fit(x, 15); }
+      if (f.filter((p) => p.lon > b[0] && p.lon < b[2] && p.lat > b[1] && p.lat < b[3]).length < 3) { const x = bboxOf(f.slice(0, settings().searchKm ? 100 : 6)); if (x) mapApi.fit(x, 15); }
     } catch (e) { report(e); }
   };
   return (
@@ -90,7 +85,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
       </form>
       {open && (
         <div className="absolute inset-x-0 top-full z-30 mt-2 max-h-[62dvh] overflow-y-auto rounded-xl bg-panel py-1 shadow-xl">
-          {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">{searchFrom()?.me ? 'Find near you' : 'Find near the middle of the map'}</p><div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="flex min-h-17 flex-col items-center justify-center gap-1.5 rounded-lg bg-raised px-1 text-center text-[13px] leading-tight font-semibold active:bg-line" onClick={() => void kind(k)}><I size={22} className="shrink-0 text-go" aria-hidden />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
+          {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">Find {areaText()} <button className="min-h-9 px-1 font-semibold text-go underline" onClick={() => { close(); ui({ section: 'settings', stats: false }); setTimeout(() => document.getElementById('search-area')?.scrollIntoView({ block: 'center' }), 60); }}>Change</button></p><div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="flex min-h-17 flex-col items-center justify-center gap-1.5 rounded-lg bg-raised px-1 text-center text-[13px] leading-tight font-semibold active:bg-line" onClick={() => void kind(k)}><I size={22} className="shrink-0 text-go" aria-hidden />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
           {direct && <button className="row font-semibold" onClick={() => { const t = q; close(); void takeLocation(t).catch(report); }}><MapPin size={20} className="shrink-0" />{parsed.kind === 'coords' ? `Show ${parsed.name ?? formatCoords(parsed)}` : 'Open this map link'}</button>}
           {mine.map((p) => <button key={p.id} className="row" onClick={() => { close(); openPoi(p.id); }}><Badge {...lookOf(p, cats)} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="block truncate text-sm text-muted">{p.address ?? 'Saved place'}</span></span></button>)}
           {res.map((r) => <button key={r.id} className="row" onClick={() => { const t = q; close(); openFound(res, t, r); }}><MapPin size={22} className="mx-0.5 shrink-0 text-info" /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.name}</span><span className="block truncate text-sm text-muted">{r.address}</span></span><span className="num text-sm text-muted">{mapApi.center() && formatDistance(haversine(mapApi.center()!, r), units)}</span></button>)}
@@ -119,7 +114,7 @@ export function FoundPanel() {
   );
   return (
     <div className="pb-4"><div className="flex items-center gap-1 px-4"><h2 className="flex-1 truncate text-lg">{foundTitle}</h2><span className="num text-muted">{found.length}</span><button className="icon-btn -mr-2" aria-label="Clear results" onClick={() => ui({ found: [], snap: 0 })}><X /></button></div>
-      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = searchFrom()?.c; if (k && b && c) void discoverNear(k, b, c).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button><button className="btn" onClick={() => setSaving(found)}>Save all</button></div>
+      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = mapApi.center(); if (k && b && c) void discover(k, b, c).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button><button className="btn" onClick={() => setSaving(found)}>Save all</button></div>
       {found.map((f) => <Item key={f.id} f={f} />)}{saving && <FolderPicker title={`Save ${saving.length} places in`} onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );
 }

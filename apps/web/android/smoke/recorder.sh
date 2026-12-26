@@ -13,6 +13,7 @@ for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION POST_NOTIFICATIONS; do adb 
 adb emu geo fix 76.9000 8.5000
 adb shell am start -W -n $P/.MainActivity
 wait_for 'Add place'; echo "ok: the app opens"
+wait_for 'Create account'; page '[...document.querySelectorAll("button")].find((b)=>b.innerText=="Use without an account").click()'; sleep 1; ! page 'document.body.innerText' | grep -q 'Create account'; echo "ok: a new person is welcomed, and may go on without an account"
 page 'JSON.stringify({w:innerWidth,h:innerHeight,top:getComputedStyle(document.documentElement).getPropertyValue("--safe-area-inset-top"),canvas:document.querySelector("canvas")?.clientHeight,me:!!document.querySelector(".me"),fits:document.documentElement.scrollWidth<=innerWidth})'
 [ "$(q "SELECT count(*) FROM records WHERE type='category'")" -ge 8 ]; echo "ok: the page stores into SQLite through the plugin"
 

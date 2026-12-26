@@ -9,11 +9,11 @@ import fastifyStatic from '@fastify/static';
 import type { PointsRequest, SyncRequest } from '@goto/shared';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { authenticate, hashPassword, login, logout, normalizeName, verifyPassword } from './auth.ts';
+import { authenticate, createUser, hashPassword, login, logout, normalizeName, startSession, verifyPassword, type User } from './auth.ts';
 import { isUuid, loadPoints, storePoints, syncRecords } from './sync.ts';
 import { resolveLink } from './resolve.ts';
 
-declare module 'fastify' { interface FastifyRequest { user: { userId: string; username: string }; token: string } }
+declare module 'fastify' { interface FastifyRequest { user: User; token: string } }
 
 const MIME = ['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg'];
 const NATIVE_ORIGINS = ['https://localhost', 'capacitor://localhost'];
@@ -23,7 +23,7 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean; fe
     logger: opts.logger ? { level: 'info', redact: ['req.headers.authorization'] } : false,
     trustProxy: cfg.trustProxy, bodyLimit: 12 * 1024 * 1024,
   });
-  const fail = (code: number, message: string) => Object.assign(new Error(message), { statusCode: code });
+  const fail = (code: number, message: string, tag?: string) => Object.assign(new Error(message), { statusCode: code, tag });
 
   await app.register(cors, { origin: NATIVE_ORIGINS, allowedHeaders: ['authorization', 'content-type'], methods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 86400 });
   await app.register(rateLimit, { global: true, max: 600, timeWindow: '1 minute' });
@@ -36,19 +36,26 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean; fe
       'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self' https: data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
     });
   });
-  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+  app.setErrorHandler((err: Error & { statusCode?: number; tag?: string }, req, reply) => {
     const code = err.statusCode ?? 500;
     if (code >= 500) req.log.error(err);
-    reply.code(code).send({ error: code >= 500 ? 'The server had a problem. Try again in a moment.' : err.message });
+    reply.code(code).send({ error: code >= 500 ? 'The server had a problem. Try again in a moment.' : err.message, code: err.tag });
   });
   app.addContentTypeParser(MIME, { parseAs: 'buffer', bodyLimit: cfg.mediaMaxBytes }, (_r, b, done) => done(null, b));
 
-  const auth = { preHandler: async (req: FastifyRequest) => {
+  const anyone = { preHandler: async (req: FastifyRequest) => {
     const t = /^Bearer ([\w-]{20,})$/.exec(req.headers.authorization ?? '')?.[1];
     const u = t ? await authenticate(db, t) : null;
     if (!u) throw fail(401, 'Sign in again.');
     req.user = u; req.token = t!;
   } };
+  /** Signed in and let in. Someone still waiting has a session, so nothing needs typing again once approved. */
+  const auth = { preHandler: async (req: FastifyRequest) => {
+    await anyone.preHandler(req);
+    if (req.user.status === 'waiting') throw fail(403, 'Your account is waiting for the owner of this server to approve it.', 'waiting');
+    if (req.user.status === 'blocked') throw fail(403, 'The owner of this server has blocked this account.', 'blocked');
+  } };
+  const owner = { preHandler: async (req: FastifyRequest) => { await auth.preHandler(req); if (!req.user.admin) throw fail(403, 'Only the owner of this server can do that.'); } };
 
   app.get('/api/health', async () => { await db.query('SELECT 1'); return { ok: true, version: cfg.version }; });
 
@@ -65,14 +72,43 @@ export async function buildApp(db: Db, cfg: Config, opts: { logger?: boolean; fe
     tries.delete(key);
     return s;
   });
-  app.post('/api/logout', auth, async (req) => { await logout(db, req.token); return { ok: true }; });
-  app.get('/api/me', auth, async (req) => ({ ...req.user, version: cfg.version }));
+  const signUps = async () => ((await db.query("SELECT value FROM server_settings WHERE key='signups'")).rows[0]?.value ?? 'approve') as 'approve' | 'open' | 'closed';
+  const waiting = async () => Number((await db.query("SELECT count(*) AS n FROM users WHERE status='waiting'")).rows[0].n);
+  app.post<{ Body: { username?: string; password?: string; device?: string } }>('/api/register', { config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } }, async (req) => {
+    const { username, password, device } = req.body ?? {}, mode = await signUps();
+    if (mode === 'closed') throw fail(403, 'This server is not taking new accounts.');
+    if (typeof username !== 'string' || typeof password !== 'string' || password.length > 500) throw fail(400, 'Choose a username and a password.');
+    if (mode === 'approve' && await waiting() >= 50) throw fail(429, 'Too many people are waiting already. Try again later.');
+    const name = normalizeName(username), taken = () => fail(409, 'That username is taken. Choose another, or sign in if it is yours.');
+    if ((await db.query('SELECT 1 FROM users WHERE username=$1', [name])).rows.length) throw taken();
+    const id = await createUser(db, name, password, mode === 'open' ? 'active' : 'waiting').catch((e: Error & { code?: string }) => { throw e.code === '23505' ? taken() : e.code ? e : fail(400, e.message); });
+    return { ...await startSession(db, id, name, String(device ?? '')), waiting: mode !== 'open' };
+  });
+  app.post('/api/logout', anyone, async (req) => { await logout(db, req.token); return { ok: true }; });
+  app.get('/api/me', anyone, async (req) => ({ ...req.user, version: cfg.version, ...(req.user.admin ? { requests: await waiting() } : {}) }));
+
+  // ---- people, for the owner. Names and dates only: nobody's places or journeys. ----
+  app.get('/api/people', owner, async (req) => ({
+    signups: await signUps(),
+    people: (await db.query('SELECT u.id, u.username, u.status, u.is_admin AS admin, u.created_at AS joined, max(s.last_used) AS seen FROM users u LEFT JOIN sessions s ON s.user_id=u.id WHERE u.id<>$1 GROUP BY u.id ORDER BY u.created_at DESC', [req.user.userId])).rows,
+  }));
+  app.post<{ Body: { signups?: string } }>('/api/people/signups', owner, async (req) => {
+    if (!['approve', 'open', 'closed'].includes(req.body?.signups ?? '')) throw fail(400, 'Unknown choice.');
+    await db.query("INSERT INTO server_settings (key,value) VALUES ('signups',$1) ON CONFLICT (key) DO UPDATE SET value=excluded.value", [req.body.signups]); return { ok: true };
+  });
+  app.post<{ Params: { id: string }; Body: { action?: string } }>('/api/people/:id', owner, async (req) => {
+    const a = req.body?.action, id = req.params.id; if (!isUuid(id)) throw fail(404, 'No such person.');
+    const sql = a === 'approve' ? "UPDATE users SET status='active' WHERE id=$1 AND NOT is_admin RETURNING id" : a === 'block' ? "UPDATE users SET status='blocked' WHERE id=$1 AND NOT is_admin RETURNING id"
+      : a === 'decline' ? "DELETE FROM users WHERE id=$1 AND status='waiting' RETURNING id" : null; // someone waiting has nothing stored yet; anyone else can only be blocked
+    if (!sql) throw fail(400, 'Unknown choice.');
+    if (!(await db.query(sql, [id])).rows.length) throw fail(404, 'No such person.'); return { ok: true };
+  });
 
   const checkPassword = async (req: FastifyRequest, pw: unknown) => {
     const u = (await db.query('SELECT password_hash FROM users WHERE id=$1', [req.user.userId])).rows[0];
     if (typeof pw !== 'string' || !(await verifyPassword(pw, u.password_hash))) throw fail(403, 'That password is not correct.');
   };
-  const strict = { ...auth, config: { rateLimit: { max: 5, timeWindow: '1 minute' } } };
+  const strict = { ...anyone, config: { rateLimit: { max: 5, timeWindow: '1 minute' } } };
   app.post<{ Body: { current?: string; next?: string } }>('/api/account/password', strict, async (req) => {
     await checkPassword(req, req.body?.current);
     if (typeof req.body.next !== 'string' || req.body.next.length < 8) throw fail(400, 'Password must be at least 8 characters.');

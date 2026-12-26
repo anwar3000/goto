@@ -15,6 +15,7 @@ import { PlacesPanel, QuickFavorites } from './components/PlacesPanel.tsx';
 import { PoiDetail } from './components/PoiDetail.tsx';
 import { AddPlaceButton, JustAdded } from './components/AddPlace.tsx';
 import { FoundPanel, SearchBox } from './components/Search.tsx';
+import { Welcome } from './components/Account.tsx';
 import { ActionBar, AltRoutes, DriveBar, RoutePreview, SpeedChip, useTarget } from './components/Drive.tsx';
 import { NearbyPanel, NearbyStrip } from './components/NearbyPanel.tsx';
 import { TripsPanel } from './components/TripsPanel.tsx';
@@ -147,13 +148,13 @@ export function App() {
             onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }} onPointerUp={(e) => { const x = (e.clientX - root.current!.getBoundingClientRect().left) / root.current!.clientWidth; if (x < 0.12) { setPrefs({ panelHidden: true }); setW(prefs.panel); } else setPrefs({ panel: w }); }} onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -2 : e.key === 'ArrowRight' ? 2 : 0; if (d) { const v = Math.max(20, Math.min(40, w + d)); setW(v); setPrefs({ panel: v }); } }}><span className="absolute top-1/2 left-1/2 h-10 w-1 -translate-1/2 rounded-full bg-muted" /></div></>}
         {<button aria-label={prefs.panelHidden ? 'Open side panel' : 'Minimize side panel'} aria-expanded={!prefs.panelHidden} onClick={() => setPrefs({ panelHidden: !prefs.panelHidden })} style={{ left: prefs.panelHidden ? 0 : `calc(${w}% + 8px)` }} className="absolute top-1/2 z-20 flex h-20 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl bg-panel text-ink shadow-[2px_0_5px_rgb(0_0_0/.25)] active:bg-raised">{prefs.panelHidden ? <ChevronRight /> : <ChevronLeft />}</button>}
         <MapArea dark={dark} wide />{page}
-      </div><Messages />
+      </div><Messages /><Welcome />
     </div>
   );
   return (
     <div className="flex h-full flex-col" style={{ paddingLeft: 'var(--sal)', paddingRight: 'var(--sar)' }}>
       <div className="relative flex min-h-0 flex-1"><MapArea dark={dark} wide={false} />{page}</div>
-      {!nav && <nav aria-label="Sections" className="flex shrink-0 border-t border-line bg-panel" style={{ paddingBottom: 'var(--sab)' }}>{tabs}</nav>}<Messages />
+      {!nav && <nav aria-label="Sections" className="flex shrink-0 border-t border-line bg-panel" style={{ paddingBottom: 'var(--sab)' }}>{tabs}</nav>}<Messages /><Welcome />
     </div>
   );
 }

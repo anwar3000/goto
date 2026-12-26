@@ -4,7 +4,7 @@ import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, M
 import { NO_CHOICE, appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, viaRoads, wazeLink, type Route, type RouteChoice, type RouteStep } from '@goto/shared';
 import { saveSettings, useSettings, useData } from '../store/data.ts';
 import { report, setPrefs, ui, useUi, toast } from '../store/ui.ts';
-import { driveNow, otherRoutes, planDrive, replan, switchTo, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
+import { driveNow, otherRoutes, planDrive, replan, showAlts, switchTo, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { isNative, native } from '../lib/native.ts';
@@ -81,14 +81,16 @@ export function useTarget() {
 }
 /** The other ways to the same place, one touch away during a drive. */
 export function AltRoutes({ strip }: { strip?: boolean }) {
-  const alts = useNav((s) => s.alts), left = useNav((s) => s.progress?.remainingMs ?? (s.route?.duration ?? 0) * 1000), arrived = useNav((s) => s.arrived), { units } = useSettings();
-  if (!alts.length || arrived) return null;
+  const alts = useNav((s) => s.alts), left = useNav((s) => s.progress?.remainingMs ?? (s.route?.duration ?? 0) * 1000), arrived = useNav((s) => s.arrived), open = useUi((s) => s.altsOpen), { units } = useSettings();
+  if (!open || arrived) return null;
   const than = (ms: number) => (Math.abs(ms - left) < 60000 ? 'Same time' : `${formatDuration(Math.abs(ms - left))} ${ms > left ? 'longer' : 'shorter'}`), name = (r: Route) => (r.back ? 'The way you came' : r.summary || viaRoads(r) || 'Another road');
   return (
     <section aria-label="Other ways" className={strip ? '-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]' : 'border-b border-line px-3 pt-2 pb-3'}>
-      {!strip && <h3 className="mb-1.5 flex items-center gap-1.5 text-sm"><Split size={15} strokeWidth={3} />Other ways</h3>}
+      {!strip && <div className="mb-1.5 flex items-center gap-1.5"><Split size={15} strokeWidth={3} /><h3 className="flex-1 text-sm">Other ways</h3><button className="icon-btn -my-1.5 -mr-2" aria-label="Close other ways" onClick={() => ui({ altsOpen: false })}><X size={20} /></button></div>}
+      {!alts.length && <p className={strip ? 'chip !min-h-12 !rounded-xl font-normal shadow-md' : 'py-2 text-sm text-muted'}>Looking for other ways</p>}
       <div className={strip ? 'contents' : 'space-y-1.5'}>{alts.map((a, i) => <button key={i} onClick={() => switchTo(a)} className={strip ? 'chip !min-h-12 !rounded-xl shadow-md' : 'block min-h-12 w-full rounded-lg bg-raised px-2.5 py-2 text-left active:bg-line'}>
-        {strip && <Split size={18} className="shrink-0" />}<span className={strip ? 'font-bold' : 'num flex flex-wrap items-baseline justify-between gap-x-2'}><b className="leading-tight">{than(a.ms)}</b>{!strip && <span className="text-sm">{formatDistance(a.m, units)}</span>}</span><span className={strip ? 'max-w-32 truncate font-normal' : 'line-clamp-2 text-sm text-muted'}>{name(a.route)}</span></button>)}</div>
+        {strip && <Split size={18} className="shrink-0" />}<span className={strip ? 'font-bold' : 'num flex flex-wrap items-baseline justify-between gap-x-2'}><b className="leading-tight">{than(a.ms)}</b>{!strip && <span className="text-sm">{formatDistance(a.m, units)}</span>}</span><span className={strip ? 'max-w-32 truncate font-normal' : 'line-clamp-2 text-sm text-muted'}>{name(a.route)}</span></button>)}
+        <button className={strip ? 'chip !min-h-12 !rounded-xl shadow-md' : 'btn w-full !min-h-11 text-sm'} onClick={() => void otherRoutes().catch(report)}>Route options</button>{strip && <button className="chip !min-h-12 !rounded-xl shadow-md" aria-label="Close other ways" onClick={() => ui({ altsOpen: false })}><X size={18} /></button>}</div>
     </section>
   );
 }
@@ -96,14 +98,14 @@ export function AltRoutes({ strip }: { strip?: boolean }) {
 export function ActionBar({ layout, floating }: { layout: Layout; floating?: boolean }) {
   const driving = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), busyPlan = useUi((s) => !!s.routes?.busy), rec = useUi((s) => s.prefs.recordOnDrive), { voice } = useSettings(), [busy, setBusy] = useState(false);
   const small = `flex size-14 shrink-0 items-center justify-center rounded-xl active:bg-line ${floating ? 'bg-panel shadow-[0_1px_5px_rgb(0_0_0/.4)]' : 'bg-raised'}`, big = 'flex min-h-14 flex-1 whitespace-nowrap items-center justify-center gap-2 rounded-xl px-4 pt-0.5 text-lg leading-tight font-extrabold';
-  const target = useTarget(), idle = !driving && !planning, wideSearch = idle && !floating && !target;
+  const altsOpen = useUi((s) => s.altsOpen), target = useTarget(), idle = !driving && !planning, wideSearch = idle && !floating && !target;
   return (
     <div role="group" aria-label="Quick actions" className={`flex gap-2 ${floating ? '' : 'flex-wrap'}`}>
       <button className={wideSearch ? `${big} bg-raised active:bg-line` : small} aria-label="Search for a place" onClick={() => openSearch(layout)}><Search size={24} />{wideSearch && 'Search'}</button>
       {target && <button className={small} aria-label="Choose a route" disabled={busy} onClick={() => { setBusy(true); void planDrive(target).catch(report).finally(() => setBusy(false)); }}><Split size={24} /></button>}
       {target && <button className={`${big} bg-plate text-white active:brightness-110 disabled:opacity-70`} disabled={busy} onClick={() => { setBusy(true); void driveNow(target, rec).catch(report).finally(() => setBusy(false)); }}><Navigation size={22} className="shrink-0 fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>}
       {!idle && <button className={small} aria-label={voice ? 'Mute voice' : 'Turn on voice'} aria-pressed={voice} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 size={24} /> : <VolumeX size={24} className="text-rec" />}</button>}
-      {driving && !planning && <button className={small} aria-label="Other routes" aria-busy={busy} disabled={busy} onClick={() => { setBusy(true); void otherRoutes().catch(report).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
+      {driving && !planning && <button className={small} aria-label="Other routes" aria-pressed={altsOpen} aria-busy={busy} disabled={busy} onClick={() => { if (altsOpen) return ui({ altsOpen: false }); setBusy(true); void showAlts().catch((e) => { ui({ altsOpen: false }); report(e); }).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
       {planning ? <button className={`${big} bg-plate text-white active:brightness-110`} disabled={busyPlan} onClick={() => { if (driving) takeRoute(); else void startDrive(rec).catch(report); }}><Navigation size={22} className="shrink-0 fill-white" />{driving ? 'Use this route' : 'Start navigation'}</button>
         : driving && <button className={`${big} btn-danger ${floating ? 'shadow-[0_2px_8px_rgb(0_0_0/.35)]' : ''}`} onClick={stopNavigation}><OctagonX size={22} className="shrink-0" />Stop</button>}
     </div>

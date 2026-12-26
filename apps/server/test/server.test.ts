@@ -44,7 +44,24 @@ describe('accounts', () => {
     expect((await call('POST', '/api/login', undefined, { username: names.a, password: 'nope nope' })).status).toBe(401);
     for (const [m, u] of [['POST', '/api/sync'], ['POST', '/api/points'], ['GET', `/api/tracks/${randomUUID()}/points`], ['GET', `/api/media/${randomUUID()}`], ['POST', '/api/resolve'], ['GET', '/api/me']]) expect((await call(m, u, undefined, m === 'POST' ? {} : undefined)).status).toBe(401);
   });
-  it('has no public sign-up', async () => { expect((await call('POST', '/api/register', undefined, {})).status).toBe(404); });
+  it('lets people ask for an account, which the owner approves', async () => {
+    const name = `cara-${randomUUID().slice(0, 8)}`, pw = 'long enough'; await db.query('UPDATE users SET is_admin = (username=$1)', [names.a]);
+    expect((await call('POST', '/api/register', undefined, { username: name, password: 'short' })).status).toBe(400);
+    expect((await call('POST', '/api/register', undefined, { username: names.a, password: pw })).status).toBe(409);
+    const r = await call('POST', '/api/register', undefined, { username: name, password: pw }), T = r.body.token; expect(r.body).toMatchObject({ username: name, waiting: true });
+    const no = await call('POST', '/api/sync', T, { deviceId: 'd', since: 0, changes: [] }); expect(no.status).toBe(403); expect(no.body.code).toBe('waiting');
+    expect((await call('GET', '/api/me', T)).body).toMatchObject({ status: 'waiting', admin: false }); expect((await call('GET', '/api/me', A)).body.requests).toBeGreaterThan(0);
+    for (const t of [T, B]) for (const [m, u] of [['GET', '/api/people'], ['POST', `/api/people/${r.body.userId}`], ['POST', '/api/people/signups']]) expect((await call(m, u, t, m === 'POST' ? { action: 'approve', signups: 'open' } : undefined)).status).toBe(403); // nobody lets themselves in
+    const list = (await call('GET', '/api/people', A)).body; expect(list.signups).toBe('approve'); expect(Object.keys(list.people[0]).sort()).toEqual(['admin', 'id', 'joined', 'seen', 'status', 'username']);
+    expect((await call('POST', `/api/people/${r.body.userId}`, A, { action: 'approve' })).status).toBe(200);
+    const p = poi(); expect((await sync(T, [p])).accepted).toHaveLength(1); expect((await sync(A, [])).changes.some((c: any) => c.id === p.id)).toBe(false); // the same session, and data of their own
+    expect((await call('POST', `/api/people/${r.body.userId}`, A, { action: 'decline' })).status).toBe(404); // an account in use is never erased this way
+    await call('POST', `/api/people/${r.body.userId}`, A, { action: 'block' }); expect((await call('POST', '/api/sync', T, { deviceId: 'd', since: 0, changes: [] })).body.code).toBe('blocked');
+    const me = (await call('GET', '/api/me', A)).body.userId; expect((await call('POST', `/api/people/${me}`, A, { action: 'block' })).status).toBe(404); // the owner cannot be shut out
+    await call('POST', '/api/people/signups', A, { signups: 'closed' }); expect((await call('POST', '/api/register', undefined, { username: `${name}2`, password: pw })).status).toBe(403); await call('POST', '/api/people/signups', A, { signups: 'approve' });
+    let last = 0; for (let i = 0; i < 8; i++) last = (await call('POST', '/api/register', undefined, { username: 'x', password: 'short' })).status; expect(last).toBe(429); // slowed down
+  });
+  it('makes the first account the owner', async () => { const o = (await db.query('SELECT count(*) AS n FROM users WHERE is_admin')).rows[0]; expect(Number((o as any).n)).toBe(1); });
 });
 
 describe('record sync', () => {

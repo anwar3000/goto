@@ -3,11 +3,12 @@ import { packPoint, recKey, unpackPoint, type PackedPoint, type SyncResponse } f
 import { db } from './db/index.ts';
 import { isNative, native } from './native.ts';
 import { ApiError, api, getAccount, loadAccount, request, setAccount, type Account } from './api.ts';
+import { toast, ui } from '../store/ui.ts';
 import { useRec } from './recorder.ts';
 import { applyRemote, loadAll, markClean, onLocalChange, useData } from '../store/data.ts';
 
-interface SyncState { account: Account | null; state: 'idle' | 'syncing' | 'error' | 'signedOut'; last: number | null; error: string; pending: { records: number; points: number; blobs: number } }
-export const useSync = create<SyncState>(() => ({ account: null, state: 'signedOut', last: null, error: '', pending: { records: 0, points: 0, blobs: 0 } }));
+interface SyncState { account: Account | null; state: 'idle' | 'syncing' | 'error' | 'signedOut'; ready: boolean; waiting: boolean; admin: boolean; requests: number; last: number | null; error: string; pending: { records: number; points: number; blobs: number } }
+export const useSync = create<SyncState>(() => ({ ready: false, waiting: false, admin: false, requests: 0, account: null, state: 'signedOut', last: null, error: '', pending: { records: 0, points: 0, blobs: 0 } }));
 
 let running: Promise<void> | null = null, again = false, touched = false, fails = 0, timer: ReturnType<typeof setTimeout> | null = null;
 const count = async () => useSync.setState({ pending: await db().pending() });
@@ -54,44 +55,58 @@ export function syncNow(): Promise<void> {
       await exchange();
       fails = 0; const last = Date.now();
       await db().setKv('lastSync', last);
-      useSync.setState({ state: 'idle', last, error: '' });
+      useSync.setState({ state: 'idle', last, error: '', waiting: false }); void whoAmI();
     } catch (e) {
       fails++;
       if (e instanceof ApiError && e.status === 401) { await setAccount(null); useSync.setState({ account: null, state: 'signedOut', error: 'Sign in again to continue syncing. Nothing on this device was lost.' }); }
-      else useSync.setState({ state: 'error', error: (e as Error).message });
+      else useSync.setState({ state: 'error', error: (e as Error).message, waiting: e instanceof ApiError && e.code === 'waiting' });
     }
     await count();
   })().finally(() => {
     running = null;
     if (!getAccount()) return;
     // Something changed while this ran: go again soon. Its own timer was replaced by the one set here.
-    if ((again || touched) && !fails) { again = false; schedule(1000); } else schedule(fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : 120000);
+    if ((again || touched) && !fails) { again = false; schedule(1000); } else schedule(useSync.getState().waiting ? 60000 : fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : 120000);
   });
   return running;
 }
 
-export async function signIn(url: string, username: string, password: string): Promise<void> {
+let asked = 0;
+/** For the owner: is anybody waiting to be let in? */
+export async function whoAmI(now = false): Promise<void> {
+  if (!getAccount() || (!now && Date.now() - asked < 600000)) return;
+  asked = Date.now();
+  const me = await api<{ admin?: boolean; requests?: number }>('/api/me').catch(() => null); if (!me) return;
+  const n = me.requests ?? 0, more = n > useSync.getState().requests; useSync.setState({ admin: !!me.admin, requests: n });
+  if (more && !now) toast(n === 1 ? 'Someone would like an account on your server.' : `${n} people would like an account on your server.`, 'info', { label: 'See', run: () => ui({ section: 'settings', stats: false }) });
+}
+export const signIn = (url: string, username: string, password: string) => enter('/api/login', url, username, password);
+/** Makes an account and stays signed in. True when the owner still has to approve it. */
+export const signUp = (url: string, username: string, password: string) => enter('/api/register', url, username, password);
+async function enter(path: string, url: string, username: string, password: string): Promise<boolean> {
   const base = url.trim().replace(/\/+$/, '');
-  const r = await request('/api/login', { method: 'POST', json: { username, password, device: isNative ? 'Android app' : 'Web' }, base, anonymous: true });
-  const s = await r.json() as { token: string; userId: string; username: string };
+  const held = await db().getKv<string>('owner'); if (held && path === '/api/register') throw new Error('This device already holds the travel data of an account. Sign in to that one, or remove the data in Settings first.');
+  const r = await request(path, { method: 'POST', json: { username, password, device: isNative ? 'Android app' : 'Web' }, base, anonymous: true });
+  const s = await r.json() as { token: string; userId: string; username: string; waiting?: boolean };
   const owner = await db().getKv<string>('owner');
   if (owner && owner !== s.userId) throw new Error('This device still holds another account’s travel data. Remove it in Settings first, so the two never mix.');
   await db().setKv('owner', s.userId);
-  await setAccount({ url: base, ...s });
+  await setAccount({ url: base, token: s.token, userId: s.userId, username: s.username }); asked = 0;
   await tellNative();
-  useSync.setState({ account: getAccount(), state: 'idle', error: '' });
+  useSync.setState({ account: getAccount(), state: 'idle', error: '', waiting: !!s.waiting, admin: false, requests: 0 });
   void syncNow();
+  return !!s.waiting;
 }
 export async function signOut(): Promise<void> {
   await api('/api/logout', {}).catch(() => {});
   await setAccount(null); await tellNative();
-  useSync.setState({ account: null, state: 'signedOut' });
+  useSync.setState({ account: null, state: 'signedOut', waiting: false, admin: false, requests: 0 });
 }
 async function tellNative() { const a = getAccount(); if (isNative) await native.configureSync({ url: a?.url ?? '', token: a?.token ?? '', deviceId: await deviceId() }); }
 
 export async function initSync(): Promise<void> {
   const account = await loadAccount();
-  useSync.setState({ account, state: account ? 'idle' : 'signedOut', last: (await db().getKv<number>('lastSync')) ?? null });
+  useSync.setState({ ready: true, account, state: account ? 'idle' : 'signedOut', last: (await db().getKv<number>('lastSync')) ?? null });
   onLocalChange(() => { touched = true; void count(); if (getAccount()) schedule(1500); });
   window.addEventListener('online', () => { fails = 0; void syncNow(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncNow(); });

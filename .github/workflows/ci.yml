@@ -28,7 +28,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: What the real routing service answers (for information)
-        run: npx playwright test -g "live routes" --project unfolded --timeout 420000 --retries 0 --output live-results || true
+        run: npx playwright test -g "live routes" --project unfolded --timeout 700000 --retries 0 --output live-results || true
         working-directory: apps/web
         env: { LIVE: '1' }
       - uses: actions/upload-artifact@v4

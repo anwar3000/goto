@@ -130,6 +130,8 @@ export interface Settings {
   keys?: { google?: string; graphhopper?: string };
   /** What a good route is for this driver. Used for planning and whenever the route is worked out again. */
   routeChoice?: RouteChoice;
+  /** Where to look for places: 0 = the part of the map in view, otherwise kilometres around the user. */
+  searchKm?: 0 | 25 | 100 | 200 | 300;
   /** Look up street addresses for stops (sends each stop's coordinates to the address service). */
   lookupAddresses: boolean;
   /** Show Google's photos of places. Off until the user turns it on, because Google may charge for them. */

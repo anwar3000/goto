@@ -25,7 +25,7 @@ Until the permanent key is set up, download the trial `goto-trial.apk` from the 
 
 Every push also builds one, for signed-in users on a computer: Actions → the latest run → Artifacts → `goto-android` (a ZIP with the APK inside).
 
-For a release that the app can find with Settings → Check for an update, raise `version` in `package.json`, commit, then:
+For a release that the app can find with Settings → Check for an update, raise `version` in `package.json`, commit and push to main. The build publishes the signed release by itself. A tag works too:
 
 ```sh
 git tag v0.1.1 && git push --tags

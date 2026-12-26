@@ -8,7 +8,7 @@ export const getAccount = () => account;
 export async function loadAccount() { account = (await db().getKv<Account>('account')) ?? null; return account; }
 export async function setAccount(a: Account | null) { account = a; await db().setKv('account', a ?? undefined); }
 
-export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+export class ApiError extends Error { constructor(message: string, readonly status: number, readonly code?: string) { super(message); } }
 
 export async function request(path: string, init: RequestInit & { json?: unknown; base?: string; anonymous?: boolean } = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -20,7 +20,7 @@ export async function request(path: string, init: RequestInit & { json?: unknown
   } catch { throw new ApiError('Your GoTo server cannot be reached. Everything is kept on this device until it can.', 0); }
   if (!r.ok) {
     const e = await r.json().catch(() => null);
-    throw new ApiError(e?.error ?? `The server answered with error ${r.status}.`, r.status);
+    throw new ApiError(e?.error ?? `The server answered with error ${r.status}.`, r.status, e?.code);
   }
   return r;
 }

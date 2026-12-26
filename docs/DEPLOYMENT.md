@@ -8,7 +8,7 @@ cd goto
 ./deploy/install.sh
 ```
 
-It asks for a username, a password and a backup folder, creates random database credentials, builds, starts, and checks that the server answers. There is no public sign-up: this first account is the only one until you add more.
+It asks for a username, a password and a backup folder, creates random database credentials, builds, starts, and checks that the server answers. People can make their own account in the app; you approve them under Settings → People, where you can also let everyone in or nobody.
 
 ## Connect goto.thepetals.cc
 
@@ -46,6 +46,8 @@ To close port 4055 to the home network as well, set `BIND=127.0.0.1` in `.env` a
 | Restore | `./deploy/restore.sh backups/daily/goto-2026-12-26.dump` |
 | List accounts | `docker compose exec app node apps/server/dist/cli.js users` |
 | Add an account | `docker compose exec app node apps/server/dist/cli.js user-add NAME` |
+| Approve someone from the command line | `docker compose exec app node apps/server/dist/cli.js approve NAME` |
+| Make someone an owner, who manages people | `docker compose exec app node apps/server/dist/cli.js owner NAME` |
 | Reset a password | `docker compose exec app node apps/server/dist/cli.js password NAME` |
 
 ## Backups

@@ -17,10 +17,11 @@ async function getJson(url: string, init: RequestInit = {}, what = 'The search s
   return r.json();
 }
 
-export async function geocode(q: string, near?: LatLon | null, signal?: AbortSignal): Promise<Found[]> {
+export async function geocode(q: string, near?: LatLon | null, signal?: AbortSignal, within?: Box): Promise<Found[]> {
   const u = new URL(`${base('photon')}/api/`);
   u.searchParams.set('q', q); u.searchParams.set('limit', '12'); u.searchParams.set('lang', 'en');
   if (near) { u.searchParams.set('lat', near.lat.toFixed(2)); u.searchParams.set('lon', near.lon.toFixed(2)); } // ~1 km: enough to rank by, not enough to trace
+  if (within) u.searchParams.set('bbox', within.map((x) => x.toFixed(3)).join(','));
   const j = await getJson(u.href, { signal });
   return j.features.map((f: any): Found => {
     const p = f.properties, [lon, lat] = f.geometry.coordinates, street = [p.street, p.housenumber].filter(Boolean).join(' ');
@@ -31,6 +32,15 @@ export async function geocode(q: string, near?: LatLon | null, signal?: AbortSig
       bbox: e ? [e[0], e[3], e[2], e[1]] : undefined,
     };
   });
+}
+
+/** Results from the chosen area first. Anywhere else follows, so that a far city can still be found by name. */
+export async function geocodeArea(q: string, view: Box | null | undefined, centre: LatLon | null | undefined, me: LatLon | null, signal?: AbortSignal): Promise<Found[]> {
+  const km = settings().searchKm ?? 0, c = km ? me ?? centre : centre, box = km && c ? boxAround(c, km) : view;
+  const inside = box ? await geocode(q, c, signal, box) : [];
+  if (inside.length >= 8) return inside;
+  const all = await geocode(q, c, signal).catch((e) => { if (inside.length) return []; throw e; });
+  return [...inside, ...all.filter((f) => !inside.some((i) => i.id === f.id))].slice(0, 12);
 }
 
 let gate: Promise<unknown> = Promise.resolve();
@@ -66,9 +76,9 @@ export const KINDS = [
 ] as const;
 const ONE: Record<string, string> = { ev: 'EV charger', landmark: 'Point of interest', church: 'Church', pharmacy: 'Pharmacy', camp: 'Campsite' };
 
-export async function discover(kind: (typeof KINDS)[number], b: [number, number, number, number], centre: LatLon): Promise<Found[]> {
+export async function discover(kind: (typeof KINDS)[number], b: [number, number, number, number], centre: LatLon, wide = false): Promise<Found[]> {
   const diag = haversine({ lat: b[1], lon: b[0] }, { lat: b[3], lon: b[2] });
-  if (diag > (kind.id === 'airport' ? 2_000_000 : 400_000)) throw new Error('Zoom in to a region or city, then search this area.');
+  if (!wide && diag > (kind.id === 'airport' ? 2_000_000 : 400_000)) throw new Error('Zoom in to a region or city, then search this area.');
   const ask = (url: string, ms: number) => getJson(url, { method: 'POST', signal: AbortSignal.timeout(ms), body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q.replace(/;?$/, ';')}out center 3000;` }) }, 'The places service');
   // The free main server is often overloaded, so a second public one is asked when it does not answer.
   const j = settings().endpoints?.overpass ? await ask(base('overpass'), 25000) : await ask(base('overpass'), 9000).catch((e) => ask('https://overpass.private.coffee/api/interpreter', 25000).catch(() => { throw e; }));
@@ -78,11 +88,26 @@ export async function discover(kind: (typeof KINDS)[number], b: [number, number,
   }).filter((f: Found) => Number.isFinite(f.lat)).sort((x: Found, y: Found) => haversine(centre, x) - haversine(centre, y)).slice(0, 100); // the service cannot sort, so all come and the nearest stay
 }
 
-/** A kind of place in the part of the map in view, or a wider circle around it when the view is small or holds only a few. */
-export async function discoverNear(kind: (typeof KINDS)[number], b: [number, number, number, number], c: LatLon): Promise<Found[]> {
-  const around = (km: number): typeof b => { const dy = km / 111.195, dx = dy / Math.cos(c.lat * Math.PI / 180); return [Math.min(b[0], c.lon - dx), Math.min(b[1], c.lat - dy), Math.max(b[2], c.lon + dx), Math.max(b[3], c.lat + dy)]; };
-  const near = await discover(kind, around(kind.id === 'airport' ? 100 : 4), c);
-  return near.length > 4 || kind.id === 'airport' ? near : discover(kind, around(25), c).catch((e) => { if (near.length) return near; throw e; });
+type Box = [number, number, number, number];
+const boxAround = (c: LatLon, km: number): Box => { const dy = km / 111.195, dx = dy / Math.cos(c.lat * Math.PI / 180); return [c.lon - dx, c.lat - dy, c.lon + dx, c.lat + dy]; };
+export const areaText = () => (settings().searchKm ? `within ${settings().searchKm} km of you` : 'in the part of the map you see');
+/**
+ * A kind of place where the user chose to look. Wide circles are searched from the inside out and only as far as needed:
+ * the nearest hundred are kept, so once a small circle holds that many a larger one has nothing to add.
+ */
+export async function discoverArea(kind: (typeof KINDS)[number], view: Box, centre: LatLon, me: LatLon | null): Promise<{ found: Found[]; widened: boolean }> {
+  const km = settings().searchKm ?? 0;
+  if (km) {
+    const c = me ?? centre; let found: Found[] = [];
+    for (const r of [5, 25, 100, km].filter((x, i, l) => x <= km && l.indexOf(x) === i)) {
+      try { found = (await discover(kind, boxAround(c, r), c, true)).filter((f) => haversine(c, f) <= r * 1000); } catch (e) { if (!found.length) throw e; break; } // what the smaller circle gave is still good
+      if (found.length >= 75) break;
+    }
+    return { found, widened: false };
+  }
+  const found = await discover(kind, view, centre);
+  if (found.length) return { found, widened: false };
+  return { found: await discover(kind, boxAround(centre, 25), centre), widened: true };
 }
 
 /** Turns whatever was pasted or shared into a location, asking the server (or Android) to follow short links. */

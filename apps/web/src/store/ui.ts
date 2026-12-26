@@ -9,8 +9,8 @@ export type MapStyleId = 'auto' | 'osm' | 'satellite' | 'terrain' | 'google' | '
 export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; bbox?: [number, number, number, number] }
 export interface ShownTrack { id: string; color: string; points: TrackPoint[] }
 
-interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; useSmallStep: boolean }
-const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, autoRecord: isNative, autoTold: false, useSmallStep: false };
+interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; welcomed: boolean; useSmallStep: boolean }
+const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, autoRecord: isNative, autoTold: false, welcomed: false, useSmallStep: false };
 const load = (): Prefs => { try { return { ...PREFS, ...JSON.parse(localStorage.getItem('goto.prefs') ?? '{}') }; } catch { return PREFS; } };
 
 interface UiState {
@@ -27,6 +27,8 @@ interface UiState {
   routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean; path?: Route } | null;
   /** the search field of the folded screen during a drive */
   navSearch: boolean;
+  /** the other ways are shown during a drive, only after asking for them */
+  altsOpen: boolean;
   tracks: ShownTrack[]; stops: Stop[];
   replay: { trackId: string; t: number; playing: boolean; rate: 1 | 2 | 5 | 10 } | null;
   /** The place looked at while driving. */
@@ -38,7 +40,7 @@ interface UiState {
 }
 export const useUi = create<UiState>(() => ({
   prefs: load(), section: 'map', snap: 0, poiId: null, editPoi: null, tripId: null, stats: false, found: [], foundTitle: '', foundSel: null, pick: null,
-  routes: null, tracks: [], stops: [], replay: null, navSel: null, navSearch: false, shared: null, follow: true, online: navigator.onLine,
+  routes: null, tracks: [], stops: [], replay: null, navSel: null, navSearch: false, altsOpen: false, shared: null, follow: true, online: navigator.onLine,
 }));
 export const ui = useUi.setState;
 export const setPrefs = (p: Partial<Prefs>) => {
