@@ -40,3 +40,17 @@ adb shell am start -a android.intent.action.VIEW -d "'geo:8.6,76.95?q=8.6,76.95(
 [ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Lighthouse%'")" = 1 ]; echo "ok: a geo: link becomes a place"
 adb shell input keyevent KEYCODE_BACK; sleep 1
 ! adb logcat -d | grep -q "FATAL EXCEPTION"; echo "ok: no crash"
+
+# Unfolded, with the real keyboard: tapping a settings field must keep it, and what is typed must stay
+adb shell settings put secure show_ime_with_hard_keyboard 1
+adb shell wm size 1968x2184; adb shell wm density 420; sleep 4
+adb shell am start -W -n $P/.MainActivity; sleep 3
+page 'JSON.stringify({w:innerWidth,h:innerHeight,wide:document.documentElement.className})'
+adb shell wm size 2184x1968; sleep 4
+page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="Settings").click()'; wait_for 'Google Maps key'
+page '(()=>{const i=[...document.querySelectorAll("label")].find((l)=>l.innerText.startsWith("Google Maps key")).querySelector("input");i.id="probe";i.scrollIntoView({block:"center"})})()'; sleep 1
+xy=$(page '(()=>{const r=document.getElementById("probe").getBoundingClientRect();return Math.round((r.x+60)*devicePixelRatio)+" "+Math.round((r.y+r.height/2+(screen.height-innerHeight)/2)*devicePixelRatio)})()')
+before=$(page 'innerHeight'); adb shell input tap $xy; sleep 3; after=$(page 'innerHeight')
+echo "page height $before, with keyboard $after"
+[ "$(page 'document.activeElement.id')" = probe ]; adb shell input text mykey123; sleep 1
+[ "$(page 'document.getElementById("probe").value')" = mykey123 ]; echo "ok: typing in settings works unfolded"

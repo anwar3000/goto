@@ -45,12 +45,26 @@ export async function startDrive(record: boolean): Promise<void> {
   await save('nav', h);
   if (record && !useRec.getState().trackId) await startRecording(true);
 }
+let stopped: NavState | null = null;
 export function stopDrive(arrived = false) {
   const n = useNav.getState();
+  stopped = n;
   off?.(); off = null;
   void awake(false);
   if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
   useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
+}
+
+/** Takes navigation up again where it was stopped. */
+export function resumeDrive() {
+  if (!stopped?.route || useNav.getState().route) return;
+  useNav.setState({ ...stopped, rerouting: false });
+  strayed = 0; spoken = '';
+  ui({ routes: null, found: [], foundSel: null, poiId: null, snap: 0, section: 'map', follow: true });
+  off?.(); off = onFix(step);
+  const f = useLoc.getState().fix; if (f) step(f);
+  void awake(true);
+  if (stopped.historyId) void patch('nav', stopped.historyId, { endedAt: undefined });
 }
 
 function step(p: TrackPoint) {

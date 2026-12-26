@@ -4,12 +4,13 @@ import { flushSync } from 'react-dom';
 import { AttributionControl, Map as GlMap, Marker, ScaleControl, setWorkerUrl, type GeoJSONSource, type StyleSpecification } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { bboxOf, sampleTrack, type LatLon } from '@goto/shared';
+import { bboxOf, formatCoords, sampleTrack, type LatLon } from '@goto/shared';
 import { useData, settings } from '../store/data.ts';
-import { report, toast, ui, useUi } from '../store/ui.ts';
+import { report, toast, ui, useUi, type Found } from '../store/ui.ts';
 import { useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
+import { reverse } from '../lib/places.ts';
 import { mapApi } from '../lib/mapapi.ts';
 import { isVisible, lookOf, openPoi } from '../lib/pois.ts';
 import { blankStyle, cacheable, installCache, loadStyle } from '../lib/mapstyle.ts';
@@ -149,7 +150,19 @@ export function MapView({ dark }: { dark: boolean }) {
     for (const ev of ['dragstart', 'wheel'] as const) map.on(ev, () => { if (useUi.getState().follow) ui({ follow: false }); });
     map.on('moveend', () => { const c = map.getCenter(); try { localStorage.setItem('goto.view', JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch { /* not remembered */ } });
     const hit = (p: { x: number; y: number }, layers: string[]) => { const l = layers.filter((x) => map.getLayer(x)); return l.length ? map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: l }) : []; };
+    // Press and hold drops a pin. The tap that ends the hold must not count as a tap.
+    let hold: ReturnType<typeof setTimeout> | undefined, heldAt = 0, from = { x: 0, y: 0 };
+    const cancel = () => clearTimeout(hold);
+    const press = (point: { x: number; y: number }, at: { lat: number; lng: number }) => {
+      cancel(); from = point;
+      hold = setTimeout(() => { if (!useUi.getState().pick && !useNav.getState().route) { heldAt = Date.now(); void holdPin({ lat: at.lat, lon: at.lng }); } }, 550);
+    };
+    map.on('touchstart', (e) => (e.originalEvent.touches.length === 1 ? press(e.point, e.lngLat) : cancel()));
+    map.on('mousedown', (e) => { if (e.originalEvent.button === 0) press(e.point, e.lngLat); });
+    for (const ev of ['touchmove', 'mousemove'] as const) map.on(ev, (e: { point: { x: number; y: number } }) => { if (Math.hypot(e.point.x - from.x, e.point.y - from.y) > 10) cancel(); });
+    for (const ev of ['touchend', 'touchcancel', 'mouseup', 'dragstart', 'zoomstart'] as const) map.on(ev, () => { cancel(); if (heldAt) heldAt = Date.now(); });
     map.on('click', (e) => {
+      if (Date.now() - heldAt < 400) { heldAt = 0; return; }
       const st = useUi.getState();
       if (st.pick) { st.pick.done({ lat: e.lngLat.lat, lon: e.lngLat.lng }); return; }
       const f = hit(e.point, ['pois', 'found', 'clusters', 'stops', 'route'])[0];
@@ -179,6 +192,15 @@ export function MapView({ dark }: { dark: boolean }) {
 
   // Two elements: MapLibre sets position: relative on its own container.
   return <div className="absolute inset-0" data-testid="map"><div ref={el} className="h-full w-full" /></div>;
+}
+/** The spot under a long press: shown at once, named as soon as its address is known. */
+async function holdPin(p: LatLon) {
+  const id = `held:${p.lat},${p.lon}`, pin: Found = { id, ...p, name: 'Selected spot', address: formatCoords(p) };
+  navigator.vibrate?.(40);
+  ui({ found: [pin], foundTitle: 'Selected spot', foundSel: id, poiId: null, routes: null, snap: 1, follow: false });
+  setTimeout(() => mapApi.fly(p), 60); // once the panel has its size, bring the spot out from under it
+  const a = await reverse(p).catch(() => null);
+  if (a?.address && useUi.getState().found[0]?.id === id) ui({ found: [{ ...pin, ...a, name: a.address.split(',').slice(0, 2).join(',') }] });
 }
 export const fitVisible = () => { const { poi, category } = useData.getState(), b = bboxOf(Object.values(poi).filter((p) => isVisible(p, category))); if (b) { ui({ follow: false }); mapApi.fit(b); } else toast('No places to show yet.', 'info'); };
 export const units = () => settings().units;

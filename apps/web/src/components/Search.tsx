@@ -72,7 +72,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
 
 export function FoundPanel() {
   const { found, foundTitle, foundSel } = useUi(), { units } = useSettings(), [saving, setSaving] = useState<Found[] | null>(null), fix = useLoc((s) => s.fix), sel = found.find((f) => f.id === foundSel);
-  const asPoi = (f: Found, cat: string | null) => newPoi({ lat: f.lat, lon: f.lon, name: f.name, address: f.address, city: f.city, region: f.region, country: f.country, website: f.website, phone: f.phone, source: 'search', categoryIds: cat ? [cat] : [] });
+  const asPoi = (f: Found, cat: string | null) => newPoi({ lat: f.lat, lon: f.lon, name: f.name, address: f.address, city: f.city, region: f.region, country: f.country, website: f.website, phone: f.phone, source: f.id.startsWith('held:') ? 'map' : 'search', categoryIds: cat ? [cat] : [] });
   async function store(list: Found[], cat: string | null) {
     setSaving(null);
     const have = Object.values(useData.getState().poi), fresh = list.filter((f) => !have.some((p) => p.name === f.name && haversine(p, f) < 40));
@@ -81,8 +81,8 @@ export function FoundPanel() {
   }
   const Item = ({ f }: { f: Found }) => <button className="row border-b border-line" onClick={() => { ui({ foundSel: f.id }); mapApi.fly(f, 15); }}><Badge icon={f.kind && ICONS[f.kind] ? f.kind : 'pin'} color="#1D5FA8" /><span className="min-w-0 flex-1 py-1"><span className="block truncate font-semibold">{f.name}</span><span className="block truncate text-sm text-muted">{f.address ?? f.kind}</span></span>{fix && <span className="num text-sm text-muted">{formatDistance(haversine(fix, f), units)}</span>}</button>;
   if (sel) return (
-    <div className="px-4 pb-6"><div className="flex items-start"><button className="icon-btn -ml-3" aria-label="Back to results" onClick={() => ui(found.length > 1 ? { foundSel: null } : { found: [], foundSel: null, snap: 0 })}><ArrowLeft /></button><div className="min-w-0 pt-2"><h2 className="text-xl leading-tight">{sel.name}</h2><p className="text-muted">{sel.address}</p></div></div>
-      <button className="plate my-3 flex min-h-14 w-full items-center justify-center gap-3 text-lg font-extrabold" onClick={() => void planDrive({ lat: sel.lat, lon: sel.lon, name: sel.name }).catch(report)}><Navigation className="fill-white" />Drive me</button>
+    <div className="px-4 pb-6"><div className="flex items-start"><button className="icon-btn -ml-3" aria-label="Back to results" onClick={() => ui(found.length > 1 ? { foundSel: null } : { found: [], foundSel: null, snap: 0 })}><ArrowLeft /></button><div className="min-w-0 pt-2"><h2 className="text-xl leading-tight">{sel.name}</h2><p className="selectable text-muted">{sel.address}</p>{sel.id.startsWith('held:') && <p className="num text-sm text-muted">{formatCoords(sel)}</p>}</div></div>
+      <button className="plate my-3 flex min-h-14 w-full items-center justify-center gap-3 text-lg font-extrabold" onClick={() => void planDrive({ lat: sel.lat, lon: sel.lon, name: sel.name }).catch(report)}><Navigation className="fill-white" />GoTo</button>
       <div className="grid grid-cols-2 gap-2"><button className="btn btn-go" onClick={() => setSaving([sel])}>Save place</button><button className="btn" onClick={() => { if (sel.bbox) mapApi.fit(sel.bbox); else mapApi.fly(sel, 13); ui({ found: [], foundSel: null, snap: 0 }); toast('Tap the search box to find hotels, chargers and more in this area.', 'info'); }}>Explore here</button></div>
       {saving && <FolderPicker title="Save in folder" onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );

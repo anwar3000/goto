@@ -123,7 +123,7 @@ test('Drive me: route, turn-by-turn, rerouting, arrival and a recorded journey',
   await drive(page, Array.from({ length: 5 }, (_, i) => [8.545 + i * 0.0002, 76.9366]), 200); await rerouted; await expect(bar).not.toContainText('Off the route'); await expect(bar).toContainText('Turn right onto Airport Road');
   await drive(page, [[8.541, 76.9366], [8.54, 76.938]], 200); await expect(bar).toContainText('Arrive at your destination');
   await drive(page, [[8.5402, 76.9495], [8.54, 76.95]]); await expect(bar).toContainText('You have arrived at Airport');
-  await page.getByRole('button', { name: 'End navigation' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(bar).toBeHidden(); await expect(page.getByText(/Your journey is still being recorded/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Recording' })).toBeVisible();
   expect((await stored(page, 'points')).length).toBeGreaterThan(8); expect((await recs(page, 'nav'))[0]).toMatchObject({ name: 'Airport', arrived: true });
 });
@@ -194,4 +194,40 @@ test('dark theme and a phone held sideways', async ({ page }) => {
 test('without any map service the app still works', async ({ page }) => {
   await page.evaluate(() => caches.delete('goto-map-v1')); await page.unrouteAll(); await fakes(page, { down: true }); await page.reload();
   await expect(page.getByText(/map could not be loaded/)).toBeVisible(); await addHere(page, 'Still works', 8.5, 76.9); expect(await recs(page, 'poi')).toHaveLength(1);
+});
+
+test('the keyboard opening never closes what you are typing in', async ({ page }) => {
+  const size = page.viewportSize()!, keyboard = (up: boolean) => page.setViewportSize({ width: size.width, height: up ? size.height - 330 : size.height });
+  await tab(page, 'Settings').click();
+  const key = page.getByRole('textbox', { name: 'Google Maps key' }); await key.click(); await keyboard(true); await page.waitForTimeout(300);
+  await expect(key).toBeFocused(); await page.keyboard.type('my-key'); await expect(key).toHaveValue('my-key');
+  await page.getByRole('button', { name: 'Save Google Maps key' }).click(); await expect(page.getByText('Google Maps key saved')).toBeVisible(); await keyboard(false);
+  expect((await recs(page, 'settings'))[0].keys.google).toBe('my-key');
+  await page.getByLabel('Username').click(); await keyboard(true); await page.waitForTimeout(300); await page.keyboard.type('anwar'); await expect(page.getByLabel('Username')).toHaveValue('anwar'); await keyboard(false);
+  await key.fill('second-key'); await tab(page, 'Map').click(); await expect.poll(async () => (await recs(page, 'settings'))[0].keys.google).toBe('second-key'); // leaving without pressing Save keeps it too
+  await tab(page, 'Trips').click(); await page.getByRole('button', { name: 'New trip' }).click(); await page.getByLabel('Name', { exact: true }).click(); await keyboard(true); await page.waitForTimeout(300); await page.keyboard.type('Goa'); await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Goa');
+});
+
+test('the side panel minimizes and comes back', async ({ page }) => {
+  test.skip(isFold(), 'the folded screen has a bottom sheet instead');
+  await addHere(page, 'Harbour', 8.53, 76.94); const side = page.getByLabel('Side panel', { exact: true }), map = async () => (await page.getByTestId('map').boundingBox())!.width;
+  await page.getByRole('button', { name: 'Minimize side panel' }).click(); await expect(side).toBeHidden(); expect(await map()).toBe(832); await page.waitForTimeout(400); await shot(page, 'minimized');
+  await page.reload(); await expect(page.getByRole('button', { name: 'Open side panel' })).toBeVisible(); await expect(side).toBeHidden(); // remembered
+  await page.getByRole('button', { name: 'Open side panel' }).click(); await expect(side).toBeVisible(); await page.waitForTimeout(400); await shot(page, 'open');
+  await page.getByRole('button', { name: /^Harbour/ }).click(); await page.getByRole('button', { name: 'Minimize side panel' }).click(); await expect(side).toBeHidden(); // also while a place is open
+  await tab(page, 'Trips').click(); await expect(side).toBeVisible();
+  const b = (await page.getByRole('separator').boundingBox())!; await page.mouse.move(b.x + 4, 150); await page.mouse.down(); await page.mouse.move(30, 150, { steps: 6 }); await page.mouse.up(); await expect(side).toBeHidden(); // dragged shut
+});
+
+test('press and hold on the map, GoTo, stop and resume', async ({ page }) => {
+  const m = (await page.getByTestId('map').boundingBox())!, x = m.x + m.width * 0.7, y = m.y + m.height * 0.35;
+  await page.waitForTimeout(800); await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
+  await expect(page.getByRole('heading', { name: 'MG Road, Thiruvananthapuram' })).toBeVisible(); await page.waitForTimeout(800); await shot(page, 'hold');
+  await page.getByRole('button', { name: 'GoTo', exact: true }).click(); await page.getByRole('button', { name: 'Start navigation' }).click();
+  const bar = page.getByRole('region', { name: 'Navigation' }); await expect(bar).toBeVisible(); await page.waitForTimeout(900); await shot(page, 'stop');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(bar).toBeHidden(); await page.getByRole('button', { name: 'Resume' }).click(); await expect(bar).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(bar).toBeHidden();
+  await page.waitForTimeout(800); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 80, y + 40, { steps: 8 }); await page.waitForTimeout(700); await page.mouse.up(); await expect(page.getByRole('button', { name: 'GoTo', exact: true })).toBeHidden(); // dragging the map is not a hold
+  await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); await page.getByRole('button', { name: 'Save place' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Hotels', exact: true }).click(); await expect(page.getByText(/^Saved /)).toBeVisible();
+  expect((await recs(page, 'poi'))[0]).toMatchObject({ source: 'map' });
 });

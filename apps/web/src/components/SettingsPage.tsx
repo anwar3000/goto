@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { loadAll, saveSettings, seed, useSettings } from '../store/data.ts';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { loadAll, saveSettings, seed, settings, useSettings } from '../store/data.ts';
 import { confirm, prompt, report, setPrefs, toast, useUi } from '../store/ui.ts';
 import { DEFAULT_SERVER, api, setAccount } from '../lib/api.ts';
 import { signIn, signOut, syncNow, useSync } from '../lib/sync.ts';
@@ -18,9 +18,18 @@ const Box = ({ title, children }: { title: string; children: ReactNode }) => <se
 function Pick<T extends string | number>({ label, value, options, set }: { label: string; value: T; options: [T, string][]; set: (v: T) => void }) {
   return <label className="mb-3 block"><span className="label">{label}</span><select className="field" value={value} onChange={(e) => set(options.find((o) => String(o[0]) === e.target.value)![0])}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>;
 }
-function Text({ label, value, set, placeholder, type = 'text' }: { label: string; value?: string; set: (v: string) => void; placeholder?: string; type?: string }) {
-  const [v, setV] = useState(value ?? ''); useEffect(() => setV(value ?? ''), [value]);
-  return <label className="mb-3 block"><span className="label">{label}</span><input className="field" type={type} value={v} placeholder={placeholder} autoComplete="off" onChange={(e) => setV(e.target.value)} onBlur={() => v.trim() !== (value ?? '') && set(v.trim())} /></label>;
+function Text({ label, value, set, placeholder, type = 'text' }: { label: string; value?: string; set: (v: string) => Promise<void>; placeholder?: string; type?: string }) {
+  const [v, setV] = useState(value ?? ''), changed = v.trim() !== (value ?? '');
+  useEffect(() => setV(value ?? ''), [value]);
+  // Leaving the page in any way keeps what was typed, even if Save was never pressed.
+  const latest = useRef({ v, changed, set }); useEffect(() => { latest.current = { v, changed, set }; });
+  useEffect(() => () => { const l = latest.current; if (l.changed) void l.set(l.v.trim()); }, []);
+  return (
+    <form className="mb-3" onSubmit={(e) => { e.preventDefault(); void set(v.trim()).then(() => toast(`${label} ${v.trim() ? 'saved' : 'removed'}`)).catch(report); }}>
+      <label className="block"><span className="label">{label}</span><input className="field" type={type} value={v} placeholder={placeholder} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setV(e.target.value)} /></label>
+      {changed && <button className="btn btn-go mt-2 w-full" aria-label={`Save ${label}`}>Save</button>}
+    </form>
+  );
 }
 
 function Account() {
@@ -60,7 +69,7 @@ function Update() {
 }
 
 export function SettingsPage() {
-  const s = useSettings(), prefs = useUi((x) => x.prefs), [imp, setImp] = useState(false), end = (k: string, v: string) => void saveSettings({ endpoints: { ...s.endpoints, [k]: v || undefined } });
+  const s = useSettings(), prefs = useUi((x) => x.prefs), [imp, setImp] = useState(false), end = (k: string, v: string) => saveSettings({ endpoints: { ...settings().endpoints, [k]: v || undefined } });
   const backup = async () => { const b = await makeBackup(); if (b.missing && !(await confirm('Some journeys are not on this device', `${b.missing} recorded routes could not be fetched from the server, so the backup would leave them out.`, 'Back up the rest', false))) return; await deliver(`GoTo backup ${new Date().toISOString().slice(0, 10)}.json`, 'application/json', b.text); };
   const wipe = async () => { const p = await db().pending(), n = p.records + p.points + p.blobs; if (!(await confirm('Remove all GoTo data from this device?', n ? `${n.toLocaleString('en')} items have NOT been uploaded and will be lost for good.` : 'Everything is on your server and comes back when you sign in.', 'Remove from this device'))) return; if (useRec.getState().on) await stopRecording(); await db().clear(); await loadAll(); await seed(); await setAccount(null); useSync.setState({ account: null, state: 'signedOut', last: null, error: '' }); toast('Removed from this device'); };
   return (
@@ -71,8 +80,8 @@ export function SettingsPage() {
         <Pick label="End the journey after standing still for" value={s.splitMinutes} options={[[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']]} set={(v) => { void saveSettings({ splitMinutes: v }); if (useRec.getState().on) toast('Used from the next time you turn recording on.', 'info'); }} />
         <Switch on={s.lookupAddresses} set={(v) => void saveSettings({ lookupAddresses: v }).then(queueLookups)} label="Look up addresses for stops" note="Sends the position of each stop to OpenStreetMap’s address service. Your routes are never sent." /></Box>
       <Box title="Display"><Pick label="Theme" value={prefs.theme} options={[['system', 'Same as the phone'], ['light', 'Light'], ['dark', 'Dark']]} set={(theme) => setPrefs({ theme })} /><Pick label="Units" value={s.units} options={[['km', 'Kilometres'], ['mi', 'Miles']]} set={(units) => void saveSettings({ units })} /></Box>
-      <Box title="Map and routes"><Pick label="Map" value={prefs.mapStyle} options={MAP_STYLES.map((m) => [m.id, `${m.name} (${m.note})`])} set={(mapStyle) => setPrefs({ mapStyle })} /><Text label="Google Maps key" type="password" placeholder="Optional: Map Tiles API key" value={s.keys?.google} set={(google) => void saveSettings({ keys: { ...s.keys, google } })} />
-        <Pick label="Routes from" value={s.routingProvider} options={[['osrm', 'OSRM'], ['valhalla', 'Valhalla'], ['graphhopper', 'GraphHopper (needs a key)']]} set={(routingProvider) => void saveSettings({ routingProvider })} />{s.routingProvider === 'graphhopper' && <Text label="GraphHopper key" type="password" value={s.keys?.graphhopper} set={(graphhopper) => void saveSettings({ keys: { ...s.keys, graphhopper } })} />}
+      <Box title="Map and routes"><Pick label="Map" value={prefs.mapStyle} options={MAP_STYLES.map((m) => [m.id, `${m.name} (${m.note})`])} set={(mapStyle) => setPrefs({ mapStyle })} /><Text label="Google Maps key" placeholder="Optional: Map Tiles API key" value={s.keys?.google} set={(google) => saveSettings({ keys: { ...settings().keys, google: google || undefined } })} />
+        <Pick label="Routes from" value={s.routingProvider} options={[['osrm', 'OSRM'], ['valhalla', 'Valhalla'], ['graphhopper', 'GraphHopper (needs a key)']]} set={(routingProvider) => void saveSettings({ routingProvider })} />{s.routingProvider === 'graphhopper' && <Text label="GraphHopper key" value={s.keys?.graphhopper} set={(graphhopper) => saveSettings({ keys: { ...settings().keys, graphhopper: graphhopper || undefined } })} />}
         <Switch on={s.voice} set={(voice) => void saveSettings({ voice })} label="Spoken directions" /><details><summary className="min-h-10 cursor-pointer pt-2 text-sm font-semibold text-muted">Use your own map services</summary>{([['osrm', 'OSRM'], ['valhalla', 'Valhalla'], ['graphhopper', 'GraphHopper'], ['photon', 'Search (Photon)'], ['nominatim', 'Addresses (Nominatim)'], ['overpass', 'Nearby places (Overpass)']] as const).map(([k, l]) => <Text key={k} label={l} type="url" placeholder="Built-in public service" value={s.endpoints?.[k]} set={(v) => end(k, v)} />)}</details></Box>
       <Box title="Your data"><div className="grid gap-2"><button className="btn" onClick={() => void backup().catch(report)}>Back up everything to a file</button><label className="btn">Restore a backup file<input type="file" className="sr-only" accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then(restoreBackup).then((r) => { toast(`Restored ${r.restored} items and ${r.journeys} recorded routes`); void syncNow(); }).catch(report); e.target.value = ''; }} /></label><button className="btn" onClick={() => setImp(true)}>Import GPX, KML, GeoJSON or CSV</button><button className="btn text-rec" onClick={() => void wipe().catch(report)}>Remove data from this device</button></div></Box>
       {isNative && <Update />}

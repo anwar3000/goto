@@ -23,7 +23,7 @@ export async function addPoi(p: Partial<Poi> & { lat: number; lon: number }, car
   return poi;
 }
 
-export function AddPlaceButton({ compact }: { compact?: boolean }) {
+export function AddPlaceButton() {
   const [busy, setBusy] = useState(false);
   async function add() {
     if (busy) return;
@@ -33,7 +33,7 @@ export function AddPlaceButton({ compact }: { compact?: boolean }) {
       toast((e as Error).message, 'error', { label: 'Pick on map', run: () => void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report) });
     } finally { setBusy(false); }
   }
-  return <button onClick={() => void add()} aria-busy={busy} className={`plate inline-flex items-center justify-center gap-2 font-extrabold active:brightness-110 ${compact ? 'min-h-12 px-4' : 'min-h-16 px-5 text-lg'}`}><MapPinPlus size={compact ? 20 : 26} />{busy ? 'Finding you' : 'Add place'}</button>;
+  return <button onClick={() => void add()} aria-busy={busy} className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-plate px-3 pt-0.5 text-sm font-bold text-white shadow-[0_1px_4px_rgb(0_0_0/.35)] active:brightness-110"><MapPinPlus size={19} />{busy ? 'Finding you' : 'Add place'}</button>;
 }
 
 export function JustAdded() {

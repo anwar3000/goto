@@ -3,7 +3,7 @@ import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, M
 import { appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, wazeLink, type RouteStep } from '@goto/shared';
 import { saveSettings, useSettings } from '../store/data.ts';
 import { report, setPrefs, ui, useUi, toast } from '../store/ui.ts';
-import { startDrive, stopDrive, useNav } from '../store/nav.ts';
+import { startDrive, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { isNative, native } from '../lib/native.ts';
@@ -36,7 +36,7 @@ export function DriveBar() {
           <Arrow s={p?.next ?? null} size={52} />
           <div className="min-w-0 flex-1"><p className="num text-3xl leading-none font-extrabold">{p ? formatDistance(p.toNext, units) : '––'}</p><p className="mt-1 line-clamp-2 text-lg leading-tight font-semibold">{rerouting ? 'Finding a new route' : p ? p.offRoute > 60 ? 'Off the route' : p.next?.text ?? 'Continue' : 'Waiting for GPS'}</p></div>
         </>}
-        <div className="flex flex-col self-start"><button className="flex size-11 items-center justify-center" aria-label="End navigation" onClick={() => stopDrive(arrived)}><X /></button><button className="flex size-11 items-center justify-center" aria-label={voice ? 'Mute voice' : 'Turn on voice'} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 /> : <VolumeX />}</button></div>
+        <div className="flex flex-col self-start"><button className="flex size-11 items-center justify-center" aria-label={voice ? 'Mute voice' : 'Turn on voice'} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 /> : <VolumeX />}</button></div>
       </div>
       <dl className="num mt-2 grid grid-cols-4 gap-1 border-t-2 border-white/40 pt-2 leading-tight">
         <Stat k={speedUnit(units)} v={live ? speedText(speed, units) : '––'} label="Speed" /><Stat k="to go" v={p ? formatDistance(p.remaining, units) : '––'} label="Distance to destination" />

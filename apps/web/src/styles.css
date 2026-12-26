@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
-@custom-variant wide (@media (min-width: 600px) and (min-height: 480px));
+@custom-variant wide (&:where(.wide, .wide *));
 
 /* The look borrows from the road: Overpass is drawn from highway signs, and the one loud thing on screen
    is a green direction plate. Everything around it stays quiet. */

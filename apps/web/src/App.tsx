@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, CalendarDays, Cloud, CloudOff, Crosshair, Layers, LocateFixed, Map as MapIcon, MapPin, Maximize, PanelLeft, Route, Settings as Gear, Star, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Cloud, CloudOff, Crosshair, Layers, LocateFixed, Map as MapIcon, MapPin, Maximize, OctagonX, Route, Settings as Gear, Star, type LucideIcon } from 'lucide-react';
 import { useData } from './store/data.ts';
 import { setPrefs, toast, ui, useUi, type Section } from './store/ui.ts';
-import { useNav } from './store/nav.ts';
+import { resumeDrive, stopDrive, useNav } from './store/nav.ts';
 import { startLocation, useLoc } from './lib/location.ts';
 import { useRec } from './lib/recorder.ts';
 import { useSync } from './lib/sync.ts';
 import { mapApi } from './lib/mapapi.ts';
+import { useLayout } from './lib/layout.ts';
 import { MAP_STYLES } from './lib/mapstyle.ts';
 import { MapView, fitVisible } from './components/MapView.tsx';
 import { Messages, Modal, Switch } from './components/Dialogs.tsx';
@@ -29,8 +30,15 @@ const useMedia = (q: string) => { const [on, set] = useState(() => matchMedia(q)
 
 function go(id: Section) {
   const s = useUi.getState();
+  if (s.prefs.panelHidden && id !== 'map' && id !== 'settings') setPrefs({ panelHidden: false });
   if (id === 'settings') { ui({ section: id, stats: false }); return; }
   ui({ section: id, stats: false, poiId: null, editPoi: null, found: [], foundSel: null, routes: null, replay: null, snap: id === 'map' ? 0 : s.section === id && s.snap ? 0 : 1, ...(id !== s.section ? { tripId: null, tracks: [], stops: [] } : {}) });
+}
+/** No question asked, since the driver may be moving; a mistaken tap is undone from the message. */
+function stopNavigation() {
+  const arrived = useNav.getState().arrived;
+  stopDrive(arrived);
+  toast(`Navigation stopped.${useRec.getState().trackId ? ' Your journey is still being recorded.' : ''}`, 'info', arrived ? undefined : { label: 'Resume', run: resumeDrive });
 }
 function useContent(wide: boolean): ReactNode {
   const { section, poiId, found, routes } = useUi(), has = useData((s) => !!poiId && !!s.poi[poiId]);
@@ -68,7 +76,7 @@ function MapButtons() {
 }
 
 function Sheet({ children, contentKey, away }: { children: ReactNode; contentKey: string; away: boolean }) {
-  const snap = useUi((s) => s.snap), ref = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), drag = useRef<{ y: number; h: number; t: number } | null>(null), short = useMedia('(max-height: 479px)');
+  const snap = useUi((s) => s.snap), ref = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), drag = useRef<{ y: number; h: number; t: number } | null>(null), short = useLayout() === 'short';
   const area = () => ref.current!.parentElement!.clientHeight, heights = () => { const h = area(); return [112, Math.round(h * 0.52), h - 76]; };
   const [h, setH] = useState(112), [live, setLive] = useState(false);
   useEffect(() => { const f = () => { if (!drag.current) setH(heights()[useUi.getState().snap]); }; f(); const ro = new ResizeObserver(f); ro.observe(ref.current!.parentElement!); return () => ro.disconnect(); }, [snap]);
@@ -91,19 +99,19 @@ function Sheet({ children, contentKey, away }: { children: ReactNode; contentKey
 function PickBanner() { const p = useUi((s) => s.pick); return p ? <div className="plate absolute inset-x-3 top-[calc(var(--sat)+10px)] z-40 mx-auto flex max-w-md items-center gap-2 py-2 pr-2 pl-4"><p className="flex-1 text-lg font-bold">{p.title}</p><button className="min-h-11 rounded-lg px-3 font-semibold underline" onClick={() => p.done(null)}>Cancel</button></div> : null; }
 
 function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
-  const nav = useNav((s) => !!s.route), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), hidden = useUi((s) => s.prefs.panelHidden), busy = nav || replay || pick, short = useMedia('(max-height: 479px)') && !wide, beside = short && !busy ? 348 : 0;
+  const nav = useNav((s) => !!s.route), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), busy = nav || replay || pick, short = useLayout() === 'short', beside = short && !busy ? 348 : 0;
   const card = <><JustAdded />{replay && <ReplayBar />}</>;
   return (
     <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <MapView dark={dark} /><PickBanner />
       {!pick && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2 p-2 [&>*]:pointer-events-auto" style={wide ? undefined : { paddingTop: 'calc(var(--sat) + 8px)', left: beside }}>
-        {nav ? <div className="mx-auto max-w-xl"><DriveBar /></div> : !replay && (snap < 2 || wide || short) && <div className={wide ? 'flex items-start gap-2' : ''}>{wide && <button className="map-btn shrink-0" aria-label={hidden ? 'Show side panel' : 'Hide side panel'} onClick={() => setPrefs({ panelHidden: !hidden })}><PanelLeft /></button>}<div className="max-w-lg flex-1"><SearchBox>{!wide && <SyncBadge />}</SearchBox></div></div>}
+        {nav ? <div className="mx-auto max-w-xl"><DriveBar /></div> : !replay && (snap < 2 || wide || short) && <div className={wide ? 'flex items-start gap-2' : ''}><div className="max-w-lg flex-1"><SearchBox>{!wide && <SyncBadge />}</SearchBox></div></div>}
         {(snap < 2 || wide || short) && <div className="!pointer-events-none flex flex-wrap gap-2 [&>*]:pointer-events-auto">{!nav && <SpeedChip />}<RecBadge /></div>}
       </div>}
       {/* kept alive while hidden, so picking a spot or replaying a journey returns to the same place */}
       {!wide && !nav && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}</Sheet>}
       {!pick && <div className="pointer-events-none absolute inset-x-0 z-10 px-3 transition-[bottom] duration-200" style={{ left: beside, bottom: wide || busy || short ? 16 : snap === 0 ? 124 : 'calc(52% + 12px)', display: !wide && !short && snap === 2 && !busy ? 'none' : undefined }}>
-        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><AddPlaceButton compact={short || (!wide && snap > 0)} />{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
+        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><AddPlaceButton />{nav && <button className="btn btn-danger !min-h-14 !rounded-xl px-6 text-lg shadow-[0_2px_8px_rgb(0_0_0/.35)]" onClick={stopNavigation}><OctagonX /> Stop</button>}{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
         <div className="pointer-events-auto mx-auto max-w-md">{card}</div>
       </div>}
     </main>
@@ -115,11 +123,14 @@ function Page({ title, back, children }: { title: string; back: () => void; chil
 }
 
 export function App() {
-  const wide = useMedia('(min-width: 600px) and (min-height: 480px)'), sysDark = useMedia('(prefers-color-scheme: dark)'), theme = useUi((s) => s.prefs.theme), dark = theme === 'dark' || (theme === 'system' && sysDark);
+  const wide = useLayout() === 'wide', sysDark = useMedia('(prefers-color-scheme: dark)'), theme = useUi((s) => s.prefs.theme), dark = theme === 'dark' || (theme === 'system' && sysDark);
   const { section, stats, prefs, routes, poiId, found } = useUi(), nav = useNav((s) => !!s.route), content = useContent(wide), root = useRef<HTMLDivElement>(null), [w, setW] = useState(prefs.panel), side = useRef<HTMLDivElement>(null);
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); }, [dark]);
   useEffect(() => { if (wide) mapApi.setPad({ top: 70, bottom: 40, left: 0, right: 0 }); }, [wide]);
   useEffect(() => { side.current?.scrollTo(0, 0); }, [section, poiId, routes]);
+  // Minimized stays minimized until something is opened that needs the panel to be seen.
+  const wanted = poiId ?? (routes ? 'route' : found.length ? found[0].id : null);
+  useEffect(() => { if (wanted && useUi.getState().prefs.panelHidden) setPrefs({ panelHidden: false }); }, [wanted]);
   useEffect(() => { // Android's back button closes the top-most thing before leaving the app
     const back = (e: Event) => { const s = useUi.getState(); const o = s.pick ? (s.pick.done(null), true) : s.editPoi ? { editPoi: null } : s.stats ? { stats: false } : s.replay ? { replay: null } : s.routes ? { routes: null } : s.poiId ? { poiId: null } : s.found.length ? { found: [], foundSel: null } : s.tripId ? { tripId: null, tracks: [], stops: [] } : s.section !== 'map' ? { section: 'map' as const, snap: 0 as const } : null; if (!o) return; e.preventDefault(); if (o !== true) ui(o); };
     window.addEventListener('goto:back', back); return () => window.removeEventListener('goto:back', back);
@@ -132,9 +143,10 @@ export function App() {
     <div className="flex h-full flex-col" style={{ paddingLeft: 'var(--sal)', paddingRight: 'var(--sar)', paddingBottom: 'var(--sab)' }}>
       <header className="flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 pb-1" style={{ paddingTop: 'calc(var(--sat) + 4px)' }}><nav aria-label="Sections" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">{tabs}</nav><SyncBadge /></header>
       <div ref={root} className="relative flex min-h-0 flex-1">
-        {(!prefs.panelHidden || routes || poiId || found.length > 0) && !nav && <><aside style={{ width: `${w}%` }} className="@container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
+        {!prefs.panelHidden && !nav && <><aside style={{ width: `${w}%` }} className="@container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
           <div role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuenow={Math.round(w)} aria-valuemin={20} aria-valuemax={40} tabIndex={0} className="relative z-20 w-2 shrink-0 cursor-col-resize touch-none bg-line after:absolute after:inset-y-0 after:-inset-x-2"
-            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }} onPointerUp={() => setPrefs({ panel: w })} onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -2 : e.key === 'ArrowRight' ? 2 : 0; if (d) { const v = Math.max(20, Math.min(40, w + d)); setW(v); setPrefs({ panel: v }); } }}><span className="absolute top-1/2 left-1/2 h-10 w-1 -translate-1/2 rounded-full bg-muted" /></div></>}
+            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }} onPointerUp={(e) => { const x = (e.clientX - root.current!.getBoundingClientRect().left) / root.current!.clientWidth; if (x < 0.12) { setPrefs({ panelHidden: true }); setW(prefs.panel); } else setPrefs({ panel: w }); }} onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -2 : e.key === 'ArrowRight' ? 2 : 0; if (d) { const v = Math.max(20, Math.min(40, w + d)); setW(v); setPrefs({ panel: v }); } }}><span className="absolute top-1/2 left-1/2 h-10 w-1 -translate-1/2 rounded-full bg-muted" /></div></>}
+        {!nav && <button aria-label={prefs.panelHidden ? 'Open side panel' : 'Minimize side panel'} aria-expanded={!prefs.panelHidden} onClick={() => setPrefs({ panelHidden: !prefs.panelHidden })} style={{ left: prefs.panelHidden ? 0 : `calc(${w}% + 8px)` }} className="absolute top-1/2 z-20 flex h-20 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl bg-panel text-ink shadow-[2px_0_5px_rgb(0_0_0/.25)] active:bg-raised">{prefs.panelHidden ? <ChevronRight /> : <ChevronLeft />}</button>}
         <MapArea dark={dark} wide />{page}
       </div><Messages />
     </div>
