@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Cloud, CloudOff, Crosshair, Layers, LocateFixed, Map as MapIcon, MapPin, Maximize, OctagonX, Route, Settings as Gear, Star, type LucideIcon } from 'lucide-react';
 import { useData } from './store/data.ts';
 import { setPrefs, toast, ui, useUi, type Section } from './store/ui.ts';
@@ -16,6 +16,7 @@ import { PoiDetail } from './components/PoiDetail.tsx';
 import { AddPlaceButton, JustAdded } from './components/AddPlace.tsx';
 import { FoundPanel, SearchBox } from './components/Search.tsx';
 import { DriveBar, RoutePreview, SpeedChip } from './components/Drive.tsx';
+import { NearbyPanel, NearbyStrip } from './components/NearbyPanel.tsx';
 import { TripsPanel } from './components/TripsPanel.tsx';
 import { HistoryPanel } from './components/HistoryPanel.tsx';
 import { ReplayBar } from './components/ReplayBar.tsx';
@@ -41,8 +42,9 @@ function stopNavigation() {
   toast(`Navigation stopped.${useRec.getState().trackId ? ' Your journey is still being recorded.' : ''}`, 'info', arrived ? undefined : { label: 'Resume', run: resumeDrive });
 }
 function useContent(wide: boolean): ReactNode {
-  const { section, poiId, found, routes } = useUi(), has = useData((s) => !!poiId && !!s.poi[poiId]);
+  const { section, poiId, found, routes } = useUi(), has = useData((s) => !!poiId && !!s.poi[poiId]), nav = useNav((s) => !!s.route);
   if (routes) return <RoutePreview />;
+  if (nav && section === 'map') return <NearbyPanel />;
   if (has) return <PoiDetail id={poiId!} />;
   if (found.length) return <FoundPanel />;
   if (section === 'trips') return <TripsPanel />;
@@ -102,7 +104,7 @@ function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
   const nav = useNav((s) => !!s.route), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), busy = nav || replay || pick, short = useLayout() === 'short', beside = short && !busy ? 348 : 0;
   const card = <><JustAdded />{replay && <ReplayBar />}</>;
   return (
-    <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+    <main style={{ '--cover': wide || busy || short ? '0px' : snap === 0 ? '112px' : '52%', '--beside': `${beside}px` } as CSSProperties} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <MapView dark={dark} /><PickBanner />
       {!pick && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2 p-2 [&>*]:pointer-events-auto" style={wide ? undefined : { paddingTop: 'calc(var(--sat) + 8px)', left: beside }}>
         {nav ? <div className="mx-auto max-w-xl"><DriveBar /></div> : !replay && (snap < 2 || wide || short) && <div className={wide ? 'flex items-start gap-2' : ''}><div className="max-w-lg flex-1"><SearchBox>{!wide && <SyncBadge />}</SearchBox></div></div>}
@@ -110,7 +112,8 @@ function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
       </div>}
       {/* kept alive while hidden, so picking a spot or replaying a journey returns to the same place */}
       {!wide && !nav && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}</Sheet>}
-      {!pick && <div className="pointer-events-none absolute inset-x-0 z-10 px-3 transition-[bottom] duration-200" style={{ left: beside, bottom: wide || busy || short ? 16 : snap === 0 ? 124 : 'calc(52% + 12px)', display: !wide && !short && snap === 2 && !busy ? 'none' : undefined }}>
+      {!pick && <div className="pointer-events-none absolute inset-x-0 z-10 px-3 transition-[bottom] duration-200" style={{ left: beside, bottom: wide || busy || short ? 42 : snap === 0 ? 148 : 'calc(52% + 34px)', display: !wide && !short && snap === 2 && !busy ? 'none' : undefined }}>
+        {nav && !wide && <div className="pointer-events-auto"><NearbyStrip /></div>}
         <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><AddPlaceButton />{nav && <button className="btn btn-danger !min-h-14 !rounded-xl px-6 text-lg shadow-[0_2px_8px_rgb(0_0_0/.35)]" onClick={stopNavigation}><OctagonX /> Stop</button>}{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
         <div className="pointer-events-auto mx-auto max-w-md">{card}</div>
       </div>}
@@ -129,7 +132,7 @@ export function App() {
   useEffect(() => { if (wide) mapApi.setPad({ top: 70, bottom: 40, left: 0, right: 0 }); }, [wide]);
   useEffect(() => { side.current?.scrollTo(0, 0); }, [section, poiId, routes]);
   // Minimized stays minimized until something is opened that needs the panel to be seen.
-  const wanted = poiId ?? (routes ? 'route' : found.length ? found[0].id : null);
+  const wanted = poiId ?? (routes ? 'route' : found.length && !nav ? found[0].id : null);
   useEffect(() => { if (wanted && useUi.getState().prefs.panelHidden) setPrefs({ panelHidden: false }); }, [wanted]);
   useEffect(() => { // Android's back button closes the top-most thing before leaving the app
     const back = (e: Event) => { const s = useUi.getState(); const o = s.pick ? (s.pick.done(null), true) : s.editPoi ? { editPoi: null } : s.stats ? { stats: false } : s.replay ? { replay: null } : s.routes ? { routes: null } : s.poiId ? { poiId: null } : s.found.length ? { found: [], foundSel: null } : s.tripId ? { tripId: null, tracks: [], stops: [] } : s.section !== 'map' ? { section: 'map' as const, snap: 0 as const } : null; if (!o) return; e.preventDefault(); if (o !== true) ui(o); };
@@ -143,10 +146,10 @@ export function App() {
     <div className="flex h-full flex-col" style={{ paddingLeft: 'var(--sal)', paddingRight: 'var(--sar)', paddingBottom: 'var(--sab)' }}>
       <header className="flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 pb-1" style={{ paddingTop: 'calc(var(--sat) + 4px)' }}><nav aria-label="Sections" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">{tabs}</nav><SyncBadge /></header>
       <div ref={root} className="relative flex min-h-0 flex-1">
-        {!prefs.panelHidden && !nav && <><aside style={{ width: `${w}%` }} className="@container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
+        {!prefs.panelHidden && <><aside style={{ width: `${w}%` }} className="side @container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
           <div role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuenow={Math.round(w)} aria-valuemin={20} aria-valuemax={40} tabIndex={0} className="relative z-20 w-2 shrink-0 cursor-col-resize touch-none bg-line after:absolute after:inset-y-0 after:-inset-x-2"
             onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }} onPointerUp={(e) => { const x = (e.clientX - root.current!.getBoundingClientRect().left) / root.current!.clientWidth; if (x < 0.12) { setPrefs({ panelHidden: true }); setW(prefs.panel); } else setPrefs({ panel: w }); }} onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -2 : e.key === 'ArrowRight' ? 2 : 0; if (d) { const v = Math.max(20, Math.min(40, w + d)); setW(v); setPrefs({ panel: v }); } }}><span className="absolute top-1/2 left-1/2 h-10 w-1 -translate-1/2 rounded-full bg-muted" /></div></>}
-        {!nav && <button aria-label={prefs.panelHidden ? 'Open side panel' : 'Minimize side panel'} aria-expanded={!prefs.panelHidden} onClick={() => setPrefs({ panelHidden: !prefs.panelHidden })} style={{ left: prefs.panelHidden ? 0 : `calc(${w}% + 8px)` }} className="absolute top-1/2 z-20 flex h-20 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl bg-panel text-ink shadow-[2px_0_5px_rgb(0_0_0/.25)] active:bg-raised">{prefs.panelHidden ? <ChevronRight /> : <ChevronLeft />}</button>}
+        {<button aria-label={prefs.panelHidden ? 'Open side panel' : 'Minimize side panel'} aria-expanded={!prefs.panelHidden} onClick={() => setPrefs({ panelHidden: !prefs.panelHidden })} style={{ left: prefs.panelHidden ? 0 : `calc(${w}% + 8px)` }} className="absolute top-1/2 z-20 flex h-20 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl bg-panel text-ink shadow-[2px_0_5px_rgb(0_0_0/.25)] active:bg-raised">{prefs.panelHidden ? <ChevronRight /> : <ChevronLeft />}</button>}
         <MapArea dark={dark} wide />{page}
       </div><Messages />
     </div>

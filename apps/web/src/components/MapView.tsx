@@ -46,6 +46,9 @@ export function MapView({ dark }: { dark: boolean }) {
   const styleId = useUi((s) => s.prefs.mapStyle), traffic = useUi((s) => s.prefs.traffic), online = useUi((s) => s.online);
   const googleKey = useData((s) => s.settings.settings?.keys?.google);
 
+  /** Only GoTo's own street map has a dark version; satellite is dark whatever the theme. */
+  const night = useRef(false); night.current = (dark && (styleId === 'auto' || (styleId.startsWith('google') && !googleKey))) || ['satellite', 'google-sat'].includes(styleId);
+
   useEffect(() => {
     installCache();
     let at = { c: [76.9366, 8.5241] as [number, number], z: 4 };
@@ -84,7 +87,7 @@ export function MapView({ dark }: { dark: boolean }) {
       for (const id of ['tracks', 'live', 'route', 'route-ends', 'stops', 'found', 'sel']) map.addSource(id, { type: 'geojson', data: fc([]) });
       map.addSource('pois', { type: 'geojson', data: fc([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 13 });
       const text = !!map.getStyle().glyphs, font = { 'text-font': ['Noto Sans Bold'] }, round = { 'line-cap': 'round', 'line-join': 'round' } as const;
-      const halo = { 'text-color': dark ? '#fff' : '#14211C', 'text-halo-color': dark ? '#0F1613' : '#fff', 'text-halo-width': 1.6 };
+      const halo = { 'text-color': night.current ? '#fff' : '#14211C', 'text-halo-color': night.current ? '#0F1613' : '#fff', 'text-halo-width': 1.6 };
       map.addLayer({ id: 'tracks-case', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8 } });
       map.addLayer({ id: 'tracks', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
       map.addLayer({ id: 'live', type: 'line', source: 'live', layout: round, paint: { 'line-color': '#C2261C', 'line-width': 4 } });
@@ -169,6 +172,7 @@ export function MapView({ dark }: { dark: boolean }) {
       if (!f) { if (st.poiId || st.foundSel) ui({ poiId: null, foundSel: null, snap: 0 }); return; }
       const at = (f.geometry as any).coordinates;
       if (f.layer.id === 'clusters') void src('pois')!.getClusterExpansionZoom(f.properties.cluster_id).then((z) => map.easeTo({ center: at, zoom: Math.max(z, map.getZoom() + 1) }));
+      else if (['pois', 'found'].includes(f.layer.id) && useNav.getState().route && st.section === 'map') ui({ navSel: f.properties.id });
       else if (f.layer.id === 'pois') openPoi(f.properties.id);
       else if (f.layer.id === 'found') ui({ foundSel: f.properties.id, snap: 1 });
       else if (f.layer.id === 'route' && st.routes) ui({ routes: { ...st.routes, sel: f.properties.i } });

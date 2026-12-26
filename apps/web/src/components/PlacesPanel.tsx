@@ -44,10 +44,10 @@ function FolderRow({ c, depth }: { c: Category; depth: number }) {
       <div ref={gap.setNodeRef} className={`h-1 ${gap.isOver ? 'bg-go' : ''}`} />
       <div ref={(n) => { into.setNodeRef(n); drag.setNodeRef(n); }} className={`flex items-center ${into.isOver ? 'bg-sel outline-2 -outline-offset-2 outline-go' : ''}`} style={{ paddingLeft: depth * 14 }}>
         <button className="row min-w-0 flex-1 pl-1" onClick={() => setPrefs({ expanded: open ? expanded.filter((x) => x !== c.id) : [...expanded, c.id] })}>
-          {open ? <ChevronDown size={18} className="shrink-0 text-muted" /> : <ChevronRight size={18} className="shrink-0 text-muted" />}
-          <Badge icon={c.icon ?? 'folder'} color={c.color} size={24} /><span className={`min-w-0 flex-1 truncate pt-0.5 font-bold ${c.hidden ? 'text-muted' : ''}`}>{c.name}</span><span className="num text-sm text-muted">{total}</span>
+          {open ? <ChevronDown size={16} className="-mr-1 shrink-0 text-muted" /> : <ChevronRight size={16} className="-mr-1 shrink-0 text-muted" />}
+          <Badge icon={c.icon ?? 'folder'} color={c.color} size={24} /><span className={`line-clamp-2 min-w-0 flex-1 pt-0.5 leading-tight font-bold ${c.hidden ? 'text-muted' : ''}`}>{c.name}</span>{c.hidden && <EyeOff size={14} className="shrink-0 text-muted @[260px]:hidden" aria-label="Hidden from the map" />}<span className="num text-sm text-muted">{total}</span>
         </button>
-        <button className="flex h-11 w-8 shrink-0 items-center justify-center text-muted" aria-label={c.hidden ? `Show ${c.name} on the map` : `Hide ${c.name} from the map`} onClick={() => void patch('category', c.id, { hidden: !c.hidden })}>{c.hidden ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+        <button className="hidden h-11 w-8 shrink-0 items-center justify-center text-muted @[260px]:flex" aria-label={c.hidden ? `Show ${c.name} on the map` : `Hide ${c.name} from the map`} onClick={() => void patch('category', c.id, { hidden: !c.hidden })}>{c.hidden ? <EyeOff size={17} /> : <Eye size={17} />}</button>
         <button {...drag.listeners} {...drag.attributes} className="flex h-11 w-7 shrink-0 touch-none items-center justify-center text-muted" aria-label={`Edit or move folder ${c.name}`} onClick={() => edit(c)}><MoreVertical size={17} /></button>
       </div>
       {open && <div role="group">{kids.map((k) => <FolderRow key={k.id} c={k} depth={depth + 1} />)}{pois.map((p) => <PoiRow key={p.id} p={p} depth={depth + 1} folder={c.id} />)}{!kids.length && !pois.length && <p className="py-2 text-sm text-muted" style={{ paddingLeft: depth * 14 + 44 }}>Empty. Drag a place here.</p>}</div>}
@@ -101,7 +101,7 @@ function FolderEditor({ c, close }: { c: Category; close: () => void }) {
       </form>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button className="btn" onClick={() => void newFolder(c.id).then((x) => x && close())}>Add subfolder</button><button className="btn" onClick={() => setPick('move')}>Move</button>
-        <button className="btn" onClick={() => setPick('merge')}>Merge</button><button className="btn text-rec" onClick={() => void del()}>Delete</button>
+        <button className="btn" onClick={() => setPick('merge')}>Merge</button><button className="btn" onClick={() => void patch('category', c.id, { hidden: !cats[c.id].hidden })}>{cats[c.id]?.hidden ? 'Show on map' : 'Hide from map'}</button><button className="btn col-span-2 text-rec" onClick={() => void del()}>Delete</button>
       </div>
     </Modal>
   );
@@ -162,11 +162,11 @@ export function PlacesPanel({ favorites = false }: { favorites?: boolean }) {
               <button className="icon-btn" aria-label="Move selected" disabled={!picked.size} onClick={() => setDialog('move')}><FolderInput size={20} /></button><button className="icon-btn text-rec" aria-label="Delete selected" disabled={!picked.size} onClick={() => void deletePois([...picked]).then((ok) => ok && stopSelecting())}><Trash2 size={20} /></button>
               <button className="icon-btn" aria-label="Stop selecting" onClick={stopSelecting}><X size={20} /></button></div>
           ) : (
-            <div className="mt-1 flex items-center">
-              <button className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 px-1 text-left text-sm font-semibold" onClick={() => setDialog('sort')}><ArrowUpDown size={16} className="shrink-0" /><span className="truncate pt-0.5">{SORTS.find((s) => s[0] === prefs.sort)![1]}</span></button>
-              <button className="icon-btn !w-9" aria-label="Select several" onClick={() => setSelecting(true)}><ListChecks size={19} /></button>
+            <div className="mt-1 flex flex-wrap items-center justify-between">
+              <button className="flex min-h-10 min-w-36 flex-1 items-center gap-1.5 px-1 text-left text-sm font-semibold" onClick={() => setDialog('sort')}><ArrowUpDown size={16} className="shrink-0" /><span className="truncate pt-0.5">{SORTS.find((s) => s[0] === prefs.sort)![1]}</span></button>
+              <div className="flex flex-wrap"><button className="icon-btn !w-9" aria-label="Select several" onClick={() => setSelecting(true)}><ListChecks size={19} /></button>
               {!favorites && <><button className="icon-btn !w-9" aria-label="New folder" onClick={() => void newFolder()}><FolderPlus size={19} /></button><button className="icon-btn !w-9" aria-label="Import places" onClick={() => setDialog('import')}><Upload size={19} /></button></>}
-              <button className="icon-btn !w-9" aria-label="Export places" onClick={() => setDialog('export')}><Download size={19} /></button>
+              <button className="icon-btn !w-9" aria-label="Export places" onClick={() => setDialog('export')}><Download size={19} /></button></div>
             </div>
           )}
         </div>

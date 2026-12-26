@@ -60,33 +60,28 @@ export function PoiDetail({ id }: { id: string }) {
   if (editing) return <PoiEditor p={p} />;
   const place = [p.city, p.region, p.country].filter(Boolean).join(', ');
   return (
-    <article className="px-4 pt-1 pb-6">
-      <div className="flex items-start gap-2">
-        <button className="icon-btn -ml-3" aria-label="Back" onClick={() => ui({ poiId: null })}><ArrowLeft /></button>
-        <div className="min-w-0 flex-1 pt-2"><h2 className="selectable text-xl leading-tight break-words">{p.name}</h2><p className="num text-muted">{[d?.m != null && `${formatDistance(d.m, units)} away`, place].filter(Boolean).join(' in ').replace(' in ', place && d?.m != null ? ', ' : ' ')}</p></div>
-        <button className="icon-btn -mr-2" aria-label={p.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={p.favorite} onClick={() => void toggleFavorite(p)}><Star className={p.favorite ? 'fill-warn text-warn' : ''} /></button>
-      </div>
-      <button className="plate my-3 flex min-h-16 w-full items-center justify-center gap-3 text-xl font-extrabold tracking-wide disabled:opacity-60" disabled={busy} onClick={() => { setBusy(true); void planDrive({ lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }).catch(report).finally(() => setBusy(false)); }}><Navigation className="fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>
-      <div className="grid grid-cols-3 gap-2">
-        <button className="btn !px-2" onClick={() => ui({ editPoi: id })}><Pencil size={18} /> Edit</button>
-        <button className="btn !px-2" onClick={() => setFolders(true)}><Folder size={18} /> Folders</button>
-        <button className="btn !px-2" onClick={() => void share(p.name, `${p.name}\n${googleMapsLink(p)}`)}><Share2 size={18} /> Share</button>
+    <article className="@container px-3 pt-1 pb-6">
+      <div className="flex items-center justify-between"><button className="icon-btn -ml-3" aria-label="Back" onClick={() => ui({ poiId: null })}><ArrowLeft size={22} /></button>
+        <button className="icon-btn -mr-3" aria-label={p.favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={p.favorite} onClick={() => void toggleFavorite(p)}><Star size={22} className={p.favorite ? 'fill-warn text-warn' : ''} /></button></div>
+      <h2 className="selectable text-xl leading-tight break-words">{p.name}</h2>
+      {d?.m != null && <p className="num mt-1 font-semibold">{formatDistance(d.m, units)} away</p>}
+      {place && <p className="text-sm break-words text-muted">{place}</p>}
+      <button className="plate my-3 flex min-h-16 w-full items-center justify-center gap-2.5 text-xl font-extrabold disabled:opacity-60" disabled={busy} onClick={() => { setBusy(true); void planDrive({ lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }).catch(report).finally(() => setBusy(false)); }}><Navigation className="fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>
+      <div className="grid gap-2 @[160px]:grid-cols-3">
+        {([['Edit', Pencil, () => ui({ editPoi: id })], ['Folders', Folder, () => setFolders(true)], ['Share', Share2, () => void share(p.name, `${p.name}\n${googleMapsLink(p)}`)]] as const).map(([label, I, run]) => <button key={label} className="flex min-h-11 min-w-0 items-center @[160px]:min-h-14 @[160px]:flex-col justify-center gap-1 rounded-lg bg-raised text-[12.5px] leading-none font-semibold" onClick={run}><I size={18} aria-hidden />{label}</button>)}
       </div>
       {(p.description || p.notes) && <p className="mt-4 whitespace-pre-wrap">{[p.description, p.notes].filter(Boolean).join('\n\n')}</p>}
       {(p.categoryIds.some((c) => cats[c]) || p.tags.length > 0) && <div className="mt-3 flex flex-wrap gap-1.5">{p.categoryIds.filter((c) => cats[c]).map((c) => <span key={c} className="inline-flex items-center gap-1.5 rounded-md bg-raised py-1 pr-2 pl-1 text-sm font-semibold"><Badge icon={cats[c].icon ?? 'folder'} color={cats[c].color} size={20} />{folderPath(c, cats)}</span>)}{p.tags.map((t) => <span key={t} className="rounded-md bg-raised px-2 py-1 text-sm">#{t}</span>)}</div>}
-      <dl className="mt-4 divide-y divide-line border-y border-line">
-        <Line k="Latitude" v={p.lat.toFixed(6)} /><Line k="Longitude" v={p.lon.toFixed(6)} />
-        {p.address && <Line k="Address" v={p.address} />}{p.accuracy !== undefined && <Line k="GPS accuracy" v={`± ${Math.round(p.accuracy)} m`} />}
+      <dl className="mt-4 border-t border-line">
+        <Line k="Coordinates" v={formatCoords(p)} copyAs="Coordinates" />
+        {p.address && <Line k="Address" v={p.address} copyAs="Address" />}
         {p.phone && <Line k="Phone" v={p.phone} href={`tel:${p.phone.replace(/[^+\d]/g, '')}`} />}{p.website && /^https?:/i.test(p.website) && <Line k="Website" v={p.website} href={p.website} />}
-        <Line k="Saved" v={dayName(p.createdAt)} />
+        <Line k="Saved" v={`${dayName(p.createdAt)}${p.accuracy !== undefined ? `, GPS ±\u00a0${Math.round(p.accuracy)}\u00a0m` : ''}`} />
       </dl>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <button className="btn" onClick={() => void copy(formatCoords(p), 'Coordinates')}><Copy size={16} /> Coordinates</button><button className="btn" onClick={() => void copy(p.name, 'Name')}><Copy size={16} /> Name</button>
-        <button className="btn" disabled={!p.address} onClick={() => void copy(p.address!, 'Address')}><Copy size={16} /> Address</button><button className="btn" onClick={() => void copy(googleMapsLink(p), 'Google Maps link')}><Copy size={16} /> Maps link</button>
-      </div>
+      <div className="mt-3 grid gap-2 @[160px]:grid-cols-2"><button className="btn" onClick={() => void copy(p.name, 'Name')}><Copy size={15} />Name</button><button className="btn" onClick={() => void copy(googleMapsLink(p), 'Google Maps link')}><Copy size={15} />Map link</button></div>
       <h3 className="mt-6 mb-2">Photos and voice notes</h3>
       <div className="grid grid-cols-3 gap-2">{mine.map((m) => <MediaItem key={m.id} m={m} />)}</div>
-      <div className="mt-2 grid grid-cols-2 gap-2"><label className="btn"><Camera size={18} /> Photo<input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => void addPhotos(id, e.target.files)} /></label><VoiceButton poiId={id} /></div>
+      <div className="mt-2 grid gap-2 @[260px]:grid-cols-2"><label className="btn"><Camera size={18} /> Photo<input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => void addPhotos(id, e.target.files)} /></label><VoiceButton poiId={id} /></div>
       <h3 className="mt-6 mb-1">Previous visits</h3>
       {visits.length ? <ol className="divide-y divide-line">{visits.map((v) => <li key={v.stopId} className="num py-2"><span className="font-semibold">{dayName(v.arriveAt, v.tzOffset)}</span><span className="block text-sm text-muted">Arrived {clock(v.arriveAt, v.tzOffset)}{v.departAt ? `, left ${clock(v.departAt, v.tzOffset)}, stayed ${formatDuration(v.departAt - v.arriveAt)}` : ', departure not recorded'}</span></li>)}</ol> : <p className="text-muted">None recorded. Visits appear here when you stop at this place while recording a journey.</p>}
       <button className="btn mt-6 text-rec" onClick={() => void deletePois([id])}><Trash2 size={18} /> Delete place</button>
@@ -94,7 +89,11 @@ export function PoiDetail({ id }: { id: string }) {
     </article>
   );
 }
-const Line = ({ k, v, href }: { k: string; v: string; href?: string }) => <div className="flex gap-3 py-2"><dt className="w-28 shrink-0 text-muted">{k}</dt><dd className="num min-w-0 flex-1 break-words">{href ? <a className="text-info underline" href={href} target="_blank" rel="noopener noreferrer">{v}</a> : v}</dd></div>;
+/** Label above, value below at full width: long addresses and coordinates never break mid-word. */
+const Line = ({ k, v, href, copyAs }: { k: string; v: string; href?: string; copyAs?: string }) => (
+  <div className="flex items-center gap-1 border-b border-line py-2"><div className="min-w-0 flex-1"><dt className="text-xs text-muted">{k}</dt><dd className="num break-words">{href ? <a className="text-info underline" href={href} target="_blank" rel="noopener noreferrer">{v}</a> : v}</dd></div>
+    {copyAs && <button className="icon-btn -mr-2 !w-9 text-muted" aria-label={`Copy ${copyAs.toLowerCase()}`} onClick={() => void copy(v, copyAs)}><Copy size={16} /></button>}</div>
+);
 
 function Folders({ p, close }: { p: Poi; close: () => void }) {
   const cats = useData((s) => s.category), [adding, setAdding] = useState(false), cur = useData((s) => s.poi[p.id]) ?? p;

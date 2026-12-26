@@ -112,7 +112,7 @@ async function drive(p: Page, pts: [number, number][], ms = 60) { for (const [la
 test('Drive me: route, turn-by-turn, rerouting, arrival and a recorded journey', async ({ page }) => {
   await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 });
   await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Airport/ }).first().click();
-  await expect(page.getByText('8.540000')).toBeVisible(); await shot(page, 'place');
+  await expect(page.getByText('8.540000, 76.950000')).toBeVisible(); await shot(page, 'place');
   await page.getByRole('button', { name: 'Drive me' }).click();
   await expect(page.getByRole('radio', { name: /NH 66/ })).toBeVisible(); await page.waitForTimeout(900); await shot(page, 'route');
   await page.getByRole('button', { name: 'Start navigation' }).click();
@@ -230,4 +230,25 @@ test('press and hold on the map, GoTo, stop and resume', async ({ page }) => {
   await page.waitForTimeout(800); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 80, y + 40, { steps: 8 }); await page.waitForTimeout(700); await page.mouse.up(); await expect(page.getByRole('button', { name: 'GoTo', exact: true })).toBeHidden(); // dragging the map is not a hold
   await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); await page.getByRole('button', { name: 'Save place' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Hotels', exact: true }).click(); await expect(page.getByText(/^Saved /)).toBeVisible();
   expect((await recs(page, 'poi'))[0]).toMatchObject({ source: 'map' });
+});
+
+test('places coming up while driving, and switching to one', async ({ page }) => {
+  await addHere(page, 'Palkulangara Temple Road', 8.532, 76.9372, 'Tourist Attractions'); await addHere(page, 'Tea stall', 8.528, 76.9369, 'Restaurants'); await addHere(page, 'Airport', 8.54, 76.95);
+  await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 });
+  if (!isFold()) await page.setViewportSize({ width: 749, height: 800 });
+  await tab(page, 'Places').click(); await page.waitForTimeout(300); await shot(page, 'list'); await search(page).fill('Palkul'); await page.getByRole('button', { name: /^Palkulangara/ }).first().click(); await page.waitForTimeout(700); await shot(page, 'detail');
+  if (!isFold()) { // nothing in the drawer may be cut off, at the default width or the narrowest
+    for (const w of [30, 20]) { await page.evaluate((v) => { localStorage.setItem('goto.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('goto.prefs')!), panel: v })); }, w); await page.reload(); await search(page).fill('Palkul'); await page.getByRole('button', { name: /^Palkulangara/ }).first().click(); await expect(page.getByText(/^8\.532000/)).toBeVisible();
+      expect(await page.getByLabel('Side panel', { exact: true }).evaluate((n) => [...n.querySelectorAll('button,dd,h2,p')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis').map((e) => e.textContent))).toEqual([]); }
+    await page.evaluate(() => localStorage.setItem('goto.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('goto.prefs')!), panel: 30 }))); await page.reload(); await expect(page.getByLabel('GPS good')).toBeVisible();
+  }
+  await search(page).fill('Airport'); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click(); await page.getByRole('button', { name: 'Start navigation' }).click();
+  const near = page.getByRole('region', { name: 'Nearby places' }), order = async () => (await near.innerText()).match(/Tea stall|Palkulangara/g);
+  await expect.poll(order).toEqual(['Tea stall', 'Palkulangara']); await expect(near).toContainText('470 m'); await expect(near).not.toContainText('Airport m'); await page.waitForTimeout(900); await shot(page, 'nearby');
+  await drive(page, [[8.526, 76.9366], [8.5275, 76.9366], [8.5295, 76.9366]], 250); await expect.poll(order).toEqual(['Palkulangara', 'Tea stall']); // the stall is behind us now
+  await near.getByRole('button', { name: /Palkulangara/ }).click(); await page.waitForTimeout(200); await shot(page, 'switch'); await near.getByRole('button', { name: 'Add stop' }).click(); await expect(page.getByText(/added as a stop/)).toBeVisible();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click(); await expect.poll(order).toContain('Palkulangara');
+  await near.getByRole('button', { name: /Palkulangara/ }).click(); await near.getByRole('button', { name: 'Go here' }).click(); await expect(page.getByText('Now going to Palkulangara Temple Road')).toBeVisible();
+  expect((await recs(page, 'nav')).map((n) => n.name).sort()).toEqual(['Airport', 'Palkulangara Temple Road']);
+  await near.getByLabel('Places to show').selectOption('hotel'); await expect(near).toContainText('Hotel One');
 });

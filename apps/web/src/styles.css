@@ -40,6 +40,17 @@
   .num { font-variant-numeric: tabular-nums; }
 }
 .maplibregl-map { font: inherit !important; }
+/* Map credits must stay readable, so they ride on top of whatever covers the bottom of the map. */
+.maplibregl-ctrl-bottom-left { bottom: var(--cover, 0px) !important; left: var(--beside, 0px) !important; display: flex; flex-direction: row-reverse; align-items: flex-end; }
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl { margin: 0 0 8px 8px !important; }
+
+/* The drawer is narrow (150 to 330 px), so it has its own smaller type scale: 17 title, 14 text, 12.5 detail. */
+.side { font-size: 14px; line-height: 1.35; --text-xl: 17px; --text-lg: 16px; --text-sm: 12.5px; --text-xs: 12px; }
+.side .btn { min-height: 42px; padding-inline: 8px; gap: 6px; font-size: 13px; line-height: 1.15; }
+.side .btn svg, .side .icon-btn svg { flex-shrink: 0; }
+.side .field { min-height: 42px; padding-inline: 10px; font-size: 14px; }
+.side .plate { min-height: 52px; font-size: 16px; letter-spacing: 0; }
+.side .plate svg { width: 20px; height: 20px; }
 .maplibregl-ctrl-attrib { font-size: 10.5px !important; }
 .maplibregl-ctrl-attrib a { color: #1b2b24 !important; }
 .me { width: 22px; height: 22px; border-radius: 50%; background: #1D6FD0; border: 3px solid #fff; box-shadow: 0 1px 5px rgb(0 0 0 / .5); }

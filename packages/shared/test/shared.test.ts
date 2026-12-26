@@ -118,6 +118,12 @@ describe('navigation', () => {
     expect(p.next?.text).toBe('Turn right'); expect(p.toNext).toBeCloseTo(300, -1); expect(p.offRoute).toBeLessThan(10);
   });
   it('notices leaving the route', () => { expect(S.routeProgress(route, { lat: 8 + 700 * M, lon: 75.99 }, 650).offRoute).toBeGreaterThan(500); });
+  it('lists places coming up, then the rest, and drops them once passed', () => {
+    const at = (id: string, m: number, lon = 76.001) => ({ id, lat: 8 + m * M, lon }), ps = [at('far', 900), at('near', 300), at('side', 500, 76.09), at('gone', 9e6)];
+    const on = S.placesAlong(route, ps), ids = (along: number, m: number) => S.nearbyPlaces(ps, on, along, { lat: 8 + m * M, lon: 76 }).map((x) => `${x.place.id}${x.ahead ? '' : '*'}`);
+    expect(on.near.along).toBeCloseTo(300, -1); expect(on.near.off).toBeCloseTo(110, -1);
+    expect(ids(0, 0)).toEqual(['near', 'far', 'side*']); expect(ids(600, 600)).toEqual(['far', 'near*', 'side*']);
+  });
   it('writes instructions', () => {
     expect(S.instructionText('roundabout', 'right', 'NH 66', 2)).toBe('At the roundabout, take the 2nd exit onto NH 66');
     expect(S.instructionText('turn', 'left', 'MG Road')).toBe('Turn left onto MG Road');

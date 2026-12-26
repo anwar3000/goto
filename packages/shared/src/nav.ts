@@ -78,3 +78,37 @@ export function routeProgress(route: Route, pos: LatLon, lastAlong = 0): Progres
     remainingMs: route.duration * 1000 * (remaining / total), next, toNext: next ? next.at - b.along : remaining,
   };
 }
+
+export interface RoutePlace { along: number; off: number }
+/**
+ * Where each place lies along a route: metres from its start, and how far off the road. Done once per route,
+ * so following a drive only has to subtract the distance already covered.
+ */
+export function placesAlong(route: Route, places: (LatLon & { id: string })[], maxOff = 3000): Record<string, RoutePlace> {
+  // One point per ~80 m is plenty for telling how far away a place is, and keeps long routes quick.
+  const idx = [0];
+  for (let i = 1; i < route.points.length; i++) if (route.cum[i] - route.cum[idx[idx.length - 1]] >= 80 || i === route.points.length - 1) idx.push(i);
+  const pts = idx.map((i) => route.points[i]), cum = idx.map((i) => route.cum[i]), out: Record<string, RoutePlace> = {};
+  let s = 90, n = -90, w = 180, e = -180;
+  for (const p of pts) { s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+  const dLat = maxOff / 111000, dLon = dLat / Math.max(0.1, Math.cos(((s + n) / 2) * Math.PI / 180));
+  for (const p of places) {
+    if (p.lat < s - dLat || p.lat > n + dLat || p.lon < w - dLon || p.lon > e + dLon) continue;
+    let best: RoutePlace = { along: 0, off: Infinity };
+    for (let i = 1; i < pts.length; i++) { const pr = projectToSegment(p, pts[i - 1], pts[i]); if (pr.distance < best.off) best = { off: pr.distance, along: cum[i - 1] + (cum[i] - cum[i - 1]) * pr.t }; }
+    if (best.off <= maxOff) out[p.id] = best;
+  }
+  return out;
+}
+
+export interface Nearby<T> { place: T; distance: number; ahead: boolean; off: number }
+/** What is coming up, nearest first, followed by what else is around. Places already passed count as around. */
+export function nearbyPlaces<T extends LatLon & { id: string }>(places: T[], on: Record<string, RoutePlace>, along: number, pos: LatLon, o = { ahead: 50000, around: 15000, max: 30 }): Nearby<T>[] {
+  const list = places.flatMap((place): Nearby<T>[] => {
+    const r = on[place.id], left = r ? r.along - along : -1;
+    if (r && left > -30 && left <= o.ahead) return [{ place, ahead: true, distance: Math.max(0, left) + r.off, off: r.off }];
+    const d = haversine(pos, place);
+    return d <= o.around ? [{ place, ahead: false, distance: d, off: r?.off ?? d }] : [];
+  });
+  return list.sort((a, b) => Number(b.ahead) - Number(a.ahead) || a.distance - b.distance).slice(0, o.max);
+}

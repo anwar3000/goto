@@ -34,9 +34,10 @@ export async function planDrive(to: Dest, via: (LatLon & { name: string })[] = [
 export async function startDrive(record: boolean): Promise<void> {
   const r = useUi.getState().routes;
   if (!r) return;
+  if (useNav.getState().route) stopDrive();
   const h: NavHistory = { id: crypto.randomUUID(), name: r.to.name, lat: r.to.lat, lon: r.to.lon, poiId: r.to.poiId, startedAt: Date.now(), distance: r.routes[r.sel].distance };
   useNav.setState({ route: r.routes[r.sel], to: r.to, via: r.via, progress: null, arrived: false, rerouting: false, historyId: h.id });
-  ui({ routes: null, snap: 0, section: 'map', follow: true });
+  ui({ routes: null, found: [], foundSel: null, navSel: null, snap: 0, section: 'map', follow: true });
   strayed = 0; spoken = '';
   off?.(); off = onFix(step);
   const f = useLoc.getState().fix; if (f) step(f);
@@ -53,6 +54,7 @@ export function stopDrive(arrived = false) {
   void awake(false);
   if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
   useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
+  ui({ navSel: null, found: [], foundSel: null });
 }
 
 /** Takes navigation up again where it was stopped. */
@@ -85,6 +87,36 @@ function step(p: TrackPoint) {
     const key = `${Math.round(pr.next.at)}:${near ? 'now' : far ? 'soon' : ''}`;
     if ((near || far) && key !== spoken) { spoken = key; say(near ? pr.next.text : `In ${formatDistance(pr.toNext, settings().units).replace('km', 'kilometres').replace(/ m$/, ' metres')}, ${pr.next.text}`); }
   }
+}
+
+/** Heads for another place, or calls there on the way, without stopping. The old plan stays until the new road is known. */
+export async function changeDrive(place: Dest, onTheWay: boolean): Promise<void> {
+  const old = useNav.getState(), p = useLoc.getState().fix;
+  if (!old.route || !old.to || !p || old.rerouting) return;
+  useNav.setState({ rerouting: true });
+  try {
+    const left = old.via.filter((v) => routeProgress(old.route!, v).along > (old.progress?.along ?? 0));
+    const to = onTheWay ? old.to : place, via = onTheWay ? [place, ...left] : [], [route] = await getRoutes([p, ...via, to], false);
+    if (!useNav.getState().route) return; // stopped meanwhile
+    let historyId = old.historyId;
+    if (!onTheWay) {
+      await patch('nav', old.historyId, { endedAt: Date.now(), arrived: old.arrived });
+      const h: NavHistory = { id: crypto.randomUUID(), name: to.name, lat: to.lat, lon: to.lon, poiId: to.poiId, startedAt: Date.now(), distance: route.distance };
+      await save('nav', h); historyId = h.id;
+    }
+    strayed = 0; spoken = '';
+    useNav.setState({ route, to, via, progress: null, arrived: false, historyId });
+    ui({ navSel: null, follow: true });
+    step(useLoc.getState().fix ?? p);
+    say(onTheWay ? `Stopping at ${place.name} first.` : `Now going to ${place.name}.`);
+    const back = old.to;
+    toast(onTheWay ? `${place.name} added as a stop` : `Now going to ${place.name}`, 'ok', { label: onTheWay ? 'Remove' : `Back to ${back.name.slice(0, 18)}`, run: () => void changeDriveBack(back, left) });
+  } finally { useNav.setState({ rerouting: false }); }
+}
+async function changeDriveBack(to: Dest, via: NavState['via']) {
+  const p = useLoc.getState().fix;
+  if (!p || !useNav.getState().route) return;
+  try { const [route] = await getRoutes([p, ...via, to], false); strayed = 0; spoken = ''; useNav.setState({ route, to, via, progress: null, arrived: false }); step(p); } catch (e) { toast((e as Error).message, 'error'); }
 }
 
 async function reroute(p: TrackPoint, to: Dest) {

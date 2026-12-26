@@ -26,12 +26,14 @@ interface UiState {
   routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[] } | null;
   tracks: ShownTrack[]; stops: Stop[];
   replay: { trackId: string; t: number; playing: boolean; rate: 1 | 2 | 5 | 10 } | null;
+  /** The place looked at while driving. */
+  navSel: string | null;
   follow: boolean;
   online: boolean;
 }
 export const useUi = create<UiState>(() => ({
   prefs: load(), section: 'map', snap: 0, poiId: null, editPoi: null, tripId: null, stats: false, found: [], foundTitle: '', foundSel: null, pick: null,
-  routes: null, tracks: [], stops: [], replay: null, follow: true, online: navigator.onLine,
+  routes: null, tracks: [], stops: [], replay: null, navSel: null, follow: true, online: navigator.onLine,
 }));
 export const ui = useUi.setState;
 export const setPrefs = (p: Partial<Prefs>) => {

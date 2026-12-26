@@ -1,6 +1,6 @@
 # Development status
 
-Version 0.1.0. "Tested" says what actually ran. Nothing here is a placeholder.
+Version 0.1.2. "Tested" says what actually ran. Nothing here is a placeholder.
 
 ## Done
 
@@ -14,6 +14,8 @@ Version 0.1.0. "Tested" says what actually ran. Nothing here is a placeholder.
 | Short links, followed by the server or the phone with every hop checked | Server tests with fake sites |
 | Search, nearby hotels, chargers, fuel and more, save all | Browser with fake services |
 | Drive me: alternatives, turn-by-turn, rerouting, arrival, voice, driving bar | Unit tests, browser with simulated drive |
+| While driving: saved or public places coming up, with live distance; switch to one or add it as a stop | Unit tests, browser with simulated drive and fake services |
+| Press and hold to drop a pin; Stop and Resume; side panel minimizes | Browser |
 | Trips: order, best order, route, GPX/KML, share | Unit tests, browser |
 | Journeys: recording, stops, calendar, date range, replay, visits, statistics | Unit tests, browser with an imported and a simulated drive |
 | Sync: offline queue, resume, no duplicates, conflicts archived, second device, deletion | Server tests on PostGIS, two browsers |
@@ -32,7 +34,7 @@ These need the phone, a road and your server. An emulator cannot prove them, so 
 4. The Add place button in the notification, from the lock screen.
 5. Spoken directions over the car's Bluetooth.
 6. A Google Maps share (`maps.app.goo.gl`), which depends on Google's current page.
-7. Live map services: tests use stand-ins, since the build machine cannot reach them.
+7. Live map services: tests use stand-ins. Google maps with traffic, and server sync, were seen working on the phone on 26 December 2026.
 
 ## Not done
 
