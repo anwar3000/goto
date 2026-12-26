@@ -1,0 +1,78 @@
+# Development status
+
+Version 0.1.0. "Tested" says what actually ran. Nothing here is a placeholder.
+
+## Done
+
+| Area | How it was tested |
+|---|---|
+| Folded, unfolded, sideways and dark layouts; panel resizes 20–40% and is remembered | Browser at Fold 7 sizes |
+| One-touch Add place, offline, with undo, duplicate merge, photo, voice note | Browser |
+| Folder tree: create, rename, delete, nest, reorder, merge, drag and drop, multi-select, hide on map; a place in several folders | Browser; server tests for storage |
+| Sort by straight-line or road distance, name, own order; measured from you, the map or a favorite; follows GPS | Browser with simulated GPS |
+| Import of coordinates, Google, Apple and OSM links, geo: links, addresses, GPX, KML, GeoJSON, CSV | Unit tests, browser |
+| Short links, followed by the server or the phone with every hop checked | Server tests with fake sites |
+| Search, nearby hotels, chargers, fuel and more, save all | Browser with fake services |
+| Drive me: alternatives, turn-by-turn, rerouting, arrival, voice, driving bar | Unit tests, browser with simulated drive |
+| Trips: order, best order, route, GPX/KML, share | Unit tests, browser |
+| Journeys: recording, stops, calendar, date range, replay, visits, statistics | Unit tests, browser with an imported and a simulated drive |
+| Sync: offline queue, resume, no duplicates, conflicts archived, second device, deletion | Server tests on PostGIS, two browsers |
+| Accounts, password change, account deletion, data kept apart between users | Server tests |
+| Backup file and restore in the app; nightly server backup with a real test restore | Browser; Docker Compose run in CI |
+| Android: background service, SQLite, native upload, boot restart, share and geo: links, spoken directions | Compiled in CI; journey splitting unit tested; storage adapter tested on SQLite. **Not yet run on a phone** |
+
+## To check on the real Fold 7
+
+These need the phone, a road and your server. Until then, treat them as unproven.
+
+1. Recording for an hour with the screen off, and overnight with Samsung's battery saver.
+2. Recording after a restart, and after a battery that died mid-journey.
+3. Folding and unfolding during navigation.
+4. The Add place button in the notification, from the lock screen.
+5. Spoken directions over the car's Bluetooth.
+6. A Google Maps share (`maps.app.goo.gl`), which depends on Google's current page.
+7. Live map services: tests use stand-ins, since the build machine cannot reach them.
+
+## Not done
+
+- Downloading a whole region for offline use. Map tiles you have looked at are kept; the free providers forbid bulk downloads.
+- Offline routing. Would need your own routing server or an on-device engine.
+- Live traffic without Google. No free provider offers it. With your Google key it is a map layer, and does not change routes or arrival times.
+- Lane guidance and speed limits. Not in the routing data used.
+- Direct connection on the home network. The app always goes through goto.thepetals.cc.
+- Continuing voice guidance with GoTo in the background. Recording continues; guidance needs the app on screen.
+- A dedicated layout for the half-folded (Flex) position.
+- A screen for the edits archived in `sync_conflicts`. They are stored, and can be read with SQL.
+
+## Known issues
+
+- A browser records only while its page is open. Android does not have this limit.
+- "Cities visited" counts places you stopped, not ones you drove through.
+- At 1x, replay runs at a minute of travel per second; real time would take as long as the drive.
+- The free OSRM, Overpass and Photon servers are sometimes busy. Settings can point to your own.
+
+## Decisions
+
+**Local first.** Every change is written to the device before it shows on screen. The server is a copy that merges, never something the screen waits for.
+
+**One folder tree instead of categories plus collections.** A place lists the folders it is in, so it can be in many and is stored once. The server keeps this in `collection_pois`.
+
+**Records and points sync differently.** Records (places, trips, stops…) carry a timestamp, and the newest edit wins; the loser goes to `sync_conflicts`. Each user has a revision counter that is locked while it moves, so no device can miss a change. GPS points never change, so they are only ever added, keyed by journey and time. Sending them twice is harmless, which is what makes interrupted uploads safe.
+
+**`sync_records` is the master; the typed tables are derived** from it in the same transaction, for spatial and date queries.
+
+**The Android recorder does not need the app.** `TrackService` writes to the same SQLite file the app reads, and uploads on its own every five minutes. Statistics and stops are worked out later by the shared TypeScript, so there is one version of that logic. The exception is the rule for when a journey starts and ends, which exists in both `JourneySegmenter.java` and `journey.ts` with matching tests.
+
+**Raw points are never edited.** Filtering GPS noise affects distances and stops, not the archive.
+
+**Unknown stays unknown.** No speed from the receiver shows as "––". If the next journey starts somewhere else, the previous stop says "Departure not recorded".
+
+**Times belong to where they happened.** Each journey stores its UTC offset, so a day in Dubai stays that day when read in Kerala.
+
+**No public sign-up.** The server is on the internet; accounts are made on the server only.
+
+## Next steps
+
+1. Create the signing key and add it to GitHub ([docs/ANDROID.md](docs/ANDROID.md)).
+2. Install the server and the app, and go through the list above on a real drive.
+3. Fix what that shows, then tag v0.1.1.
