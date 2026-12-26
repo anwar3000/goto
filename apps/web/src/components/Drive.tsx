@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, MoveUpRight, Navigation, OctagonX, RefreshCw, Search, Split, Undo2, Volume2, VolumeX, X } from 'lucide-react';
 import { NO_CHOICE, appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, viaRoads, wazeLink, type Route, type RouteChoice, type RouteStep } from '@goto/shared';
-import { saveSettings, useSettings } from '../store/data.ts';
+import { saveSettings, useSettings, useData } from '../store/data.ts';
 import { report, setPrefs, ui, useUi, toast } from '../store/ui.ts';
-import { otherRoutes, replan, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
+import { driveNow, otherRoutes, planDrive, replan, switchTo, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { isNative, native } from '../lib/native.ts';
@@ -72,14 +72,36 @@ export function openSearch(layout: Layout) {
   });
   document.querySelector<HTMLInputElement>(`input[data-search="${driving ? 'drive' : drawer ? 'panel' : 'map'}"]`)?.focus();
 }
+/** The place being looked at, which the big button drives to. */
+export function useTarget() {
+  const poi = useData((s) => s.poi), poiId = useUi((s) => s.poiId), editing = useUi((s) => s.editPoi), found = useUi((s) => s.found), sel = useUi((s) => s.foundSel), planning = useUi((s) => !!s.routes), driving = useNav((s) => !!s.route);
+  if (planning || driving) return null;
+  const p = poiId ? poi[poiId] : undefined, f = p ? undefined : found.find((x) => x.id === sel);
+  return p ? (editing === p.id ? null : { lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }) : f ? { lat: f.lat, lon: f.lon, name: f.name } : null;
+}
+/** The other ways to the same place, one touch away during a drive. */
+export function AltRoutes({ strip }: { strip?: boolean }) {
+  const alts = useNav((s) => s.alts), left = useNav((s) => s.progress?.remainingMs ?? (s.route?.duration ?? 0) * 1000), arrived = useNav((s) => s.arrived), { units } = useSettings();
+  if (!alts.length || arrived) return null;
+  const than = (ms: number) => (Math.abs(ms - left) < 60000 ? 'Same time' : `${formatDuration(Math.abs(ms - left))} ${ms > left ? 'longer' : 'shorter'}`), name = (r: Route) => (r.back ? 'The way you came' : r.summary || viaRoads(r) || 'Another road');
+  return (
+    <section aria-label="Other ways" className={strip ? '-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]' : 'border-b border-line px-3 pt-2 pb-3'}>
+      {!strip && <h3 className="mb-1.5 flex items-center gap-1.5 text-sm"><Split size={15} strokeWidth={3} />Other ways</h3>}
+      <div className={strip ? 'contents' : 'space-y-1.5'}>{alts.map((a, i) => <button key={i} onClick={() => switchTo(a)} className={strip ? 'chip !min-h-12 !rounded-xl shadow-md' : 'block min-h-12 w-full rounded-lg bg-raised px-2.5 py-2 text-left active:bg-line'}>
+        {strip && <Split size={18} className="shrink-0" />}<span className={strip ? 'font-bold' : 'num flex flex-wrap items-baseline justify-between gap-x-2'}><b className="leading-tight">{than(a.ms)}</b>{!strip && <span className="text-sm">{formatDistance(a.m, units)}</span>}</span><span className={strip ? 'max-w-32 truncate font-normal' : 'line-clamp-2 text-sm text-muted'}>{name(a.route)}</span></button>)}</div>
+    </section>
+  );
+}
 /** Search, voice and the one big button, where the left thumb rests. */
 export function ActionBar({ layout, floating }: { layout: Layout; floating?: boolean }) {
   const driving = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), busyPlan = useUi((s) => !!s.routes?.busy), rec = useUi((s) => s.prefs.recordOnDrive), { voice } = useSettings(), [busy, setBusy] = useState(false);
-  const small = `flex size-14 shrink-0 items-center justify-center rounded-xl active:bg-line ${floating ? 'bg-panel shadow-[0_1px_5px_rgb(0_0_0/.4)]' : 'bg-raised'}`, big = 'flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl px-4 pt-0.5 text-lg leading-tight font-extrabold';
-  const idle = !driving && !planning, wideSearch = idle && !floating;
+  const small = `flex size-14 shrink-0 items-center justify-center rounded-xl active:bg-line ${floating ? 'bg-panel shadow-[0_1px_5px_rgb(0_0_0/.4)]' : 'bg-raised'}`, big = 'flex min-h-14 flex-1 whitespace-nowrap items-center justify-center gap-2 rounded-xl px-4 pt-0.5 text-lg leading-tight font-extrabold';
+  const target = useTarget(), idle = !driving && !planning, wideSearch = idle && !floating && !target;
   return (
     <div role="group" aria-label="Quick actions" className={`flex gap-2 ${floating ? '' : 'flex-wrap'}`}>
       <button className={wideSearch ? `${big} bg-raised active:bg-line` : small} aria-label="Search for a place" onClick={() => openSearch(layout)}><Search size={24} />{wideSearch && 'Search'}</button>
+      {target && <button className={small} aria-label="Choose a route" disabled={busy} onClick={() => { setBusy(true); void planDrive(target).catch(report).finally(() => setBusy(false)); }}><Split size={24} /></button>}
+      {target && <button className={`${big} bg-plate text-white active:brightness-110 disabled:opacity-70`} disabled={busy} onClick={() => { setBusy(true); void driveNow(target, rec).catch(report).finally(() => setBusy(false)); }}><Navigation size={22} className="shrink-0 fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>}
       {!idle && <button className={small} aria-label={voice ? 'Mute voice' : 'Turn on voice'} aria-pressed={voice} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 size={24} /> : <VolumeX size={24} className="text-rec" />}</button>}
       {driving && !planning && <button className={small} aria-label="Other routes" aria-busy={busy} disabled={busy} onClick={() => { setBusy(true); void otherRoutes().catch(report).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
       {planning ? <button className={`${big} bg-plate text-white active:brightness-110`} disabled={busyPlan} onClick={() => { if (driving) takeRoute(); else void startDrive(rec).catch(report); }}><Navigation size={22} className="shrink-0 fill-white" />{driving ? 'Use this route' : 'Start navigation'}</button>

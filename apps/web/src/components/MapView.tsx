@@ -7,7 +7,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { bboxOf, formatCoords, sampleTrack, type LatLon } from '@goto/shared';
 import { useData, settings } from '../store/data.ts';
 import { report, toast, ui, useUi, type Found } from '../store/ui.ts';
-import { useNav } from '../store/nav.ts';
+import { switchTo, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { reverse } from '../lib/places.ts';
@@ -74,7 +74,7 @@ export function MapView({ dark }: { dark: boolean }) {
     }
     function drawLines() {
       const { routes, tracks, stops } = useUi.getState(), nav = useNav.getState();
-      const rs = nav.route && !routes ? [line(nav.route.points, { main: 1, i: 0 })] : routes ? routes.routes.map((r, i) => line(r.points, { main: i === routes.sel ? 1 : 0, i })).sort((a, b) => (a.properties as any).main - (b.properties as any).main) : [];
+      const rs = nav.route && !routes ? [...nav.alts.map((a, i) => line(a.route.points, { main: 0, i })), line(nav.route.points, { main: 1, i: -1 })] : routes ? routes.routes.map((r, i) => line(r.points, { main: i === routes.sel ? 1 : 0, i })).sort((a, b) => (a.properties as any).main - (b.properties as any).main) : [];
       src('route')?.setData(fc(rs));
       src('route-ends')?.setData(fc([...(nav.route && !routes ? [...nav.via, nav.to!] : routes ? [...routes.via, routes.to] : [])].map((p, i, a) => pt(p, { n: i === a.length - 1 ? '' : String(i + 1), last: i === a.length - 1 ? 1 : 0 }))));
       src('tracks')?.setData(fc(tracks.filter((t) => t.points.length > 1).map((t) => line(t.points, { color: t.color, id: t.id }))));
@@ -145,7 +145,7 @@ export function MapView({ dark }: { dark: boolean }) {
         if (s.replay !== o.replay || s.tracks !== o.tracks) drawCar();
         if (s.follow && !o.follow && useNav.getState().route) drawMe();
       }),
-      useNav.subscribe((s, o) => { if (s.route !== o.route) { drawLines(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
+      useNav.subscribe((s, o) => { if (s.alts.length !== o.alts.length || s.alts.some((x, i) => x.route !== o.alts[i].route)) drawLines(); if (s.route !== o.route) { drawLines(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
       useRec.subscribe(drawLive), useLoc.subscribe(drawMe),
     ];
     drawMe(); // the first position may have arrived before the map did
@@ -175,6 +175,7 @@ export function MapView({ dark }: { dark: boolean }) {
       else if (['pois', 'found'].includes(f.layer.id) && useNav.getState().route && st.section === 'map') ui({ navSel: f.properties.id });
       else if (f.layer.id === 'pois') openPoi(f.properties.id);
       else if (f.layer.id === 'found') ui({ foundSel: f.properties.id, snap: 1 });
+      else if (f.layer.id === 'route' && !st.routes && useNav.getState().route) { const old = useNav.getState(), a = old.alts[f.properties.i]; if (a) { const was = old.route; switchTo(a); toast('Route changed', 'ok', { label: 'Undo', run: () => { const b = useNav.getState().alts.find((x) => x.route === was); if (b) switchTo(b); } }); } }
       else if (f.layer.id === 'route' && st.routes) ui({ routes: { ...st.routes, sel: f.properties.i } });
       else if (f.layer.id === 'stops') document.getElementById(`stop-${f.properties.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });

@@ -11,7 +11,7 @@ const base = (k: 'photon' | 'nominatim' | 'overpass') => (settings().endpoints?.
 async function getJson(url: string, init: RequestInit = {}, what = 'The search service'): Promise<any> {
   let r: Response;
   try { r = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(25000) }); }
-  catch (e) { if (init.signal?.aborted) throw e; throw new Error(navigator.onLine ? `${what} did not answer. Try again in a moment.` : 'You are offline. Saved places still work.'); }
+  catch (e) { if (init.signal?.aborted && (e as Error).name !== 'TimeoutError') throw e; throw new Error(navigator.onLine ? `${what} did not answer. Try again in a moment.` : 'You are offline. Saved places still work.'); }
   if (r.status === 429 || r.status === 504) throw new Error(`${what} is busy. Wait a few seconds and try again.`);
   if (!r.ok) throw new Error(`${what} answered with error ${r.status}.`);
   return r.json();
@@ -46,25 +46,43 @@ export function reverse(p: LatLon): Promise<{ address?: string; city?: string; r
 }
 
 export const KINDS = [
-  { id: 'hotel', label: 'Hotels', icon: 'hotel', q: 'nwr[tourism~"^(hotel|guest_house|hostel|motel|resort)$"]' },
+  { id: 'ev', label: 'EV charging', icon: 'ev', q: 'nwr[amenity=charging_station]' },
   { id: 'food', label: 'Restaurants', icon: 'food', q: 'nwr[amenity~"^(restaurant|cafe|fast_food)$"]' },
-  { id: 'ev', label: 'EV chargers', icon: 'ev', q: 'nwr[amenity=charging_station]' },
+  { id: 'toilet', label: 'Toilets', icon: 'toilet', q: '(nwr[amenity=toilets][access!=private];nwr[amenity=fuel][toilets=yes];)' },
+  { id: 'hotel', label: 'Hotels', icon: 'hotel', q: 'nwr[tourism~"^(hotel|guest_house|hostel|motel|resort)$"]' },
+  { id: 'sight', label: 'Tourist places', icon: 'sight', q: 'nwr[tourism~"^(attraction|museum|viewpoint|zoo|theme_park|gallery)$"][name]' },
+  { id: 'landmark', label: 'Points of interest', icon: 'landmark', q: '(nwr[historic][name];nwr[natural~"^(beach|peak|cave_entrance)$"][name];nwr[waterway=waterfall][name];nwr[leisure~"^(park|garden|nature_reserve)$"][name];nwr[tourism~"^(attraction|viewpoint|artwork)$"][name];)' },
+  { id: 'mosque', label: 'Masjid', icon: 'mosque', q: 'nwr[amenity=place_of_worship][religion=muslim]' },
+  { id: 'temple', label: 'Temples', icon: 'temple', q: 'nwr[amenity=place_of_worship][religion=hindu]' },
+  { id: 'church', label: 'Churches', icon: 'church', q: 'nwr[amenity=place_of_worship][religion=christian]' },
   { id: 'fuel', label: 'Petrol', icon: 'fuel', q: 'nwr[amenity=fuel]' },
-  { id: 'sight', label: 'Sights', icon: 'sight', q: 'nwr[tourism~"^(attraction|museum|viewpoint|zoo|theme_park|gallery)$"][name]' },
   { id: 'hospital', label: 'Hospitals', icon: 'hospital', q: 'nwr[amenity~"^(hospital|clinic)$"]' },
+  { id: 'pharmacy', label: 'Pharmacies', icon: 'pharmacy', q: 'nwr[amenity=pharmacy]' },
+  { id: 'atm', label: 'ATMs', icon: 'atm', q: '(nwr[amenity=atm];nwr[amenity=bank][atm=yes];)' },
+  { id: 'shop', label: 'Shops', icon: 'shop', q: 'nwr[shop~"^(supermarket|convenience|mall|department_store)$"]' },
   { id: 'parking', label: 'Parking', icon: 'parking', q: 'nwr[amenity=parking][access!=private]' },
   { id: 'airport', label: 'Airports', icon: 'airport', q: 'nwr[aeroway=aerodrome][name]' },
   { id: 'camp', label: 'Camping', icon: 'camp', q: 'nwr[tourism~"^(camp_site|caravan_site)$"]' },
 ] as const;
+const ONE: Record<string, string> = { ev: 'EV charger', landmark: 'Point of interest', church: 'Church', pharmacy: 'Pharmacy', camp: 'Campsite' };
 
 export async function discover(kind: (typeof KINDS)[number], b: [number, number, number, number], centre: LatLon): Promise<Found[]> {
   const diag = haversine({ lat: b[1], lon: b[0] }, { lat: b[3], lon: b[2] });
   if (diag > (kind.id === 'airport' ? 2_000_000 : 400_000)) throw new Error('Zoom in to a region or city, then search this area.');
-  const j = await getJson(base('overpass'), { method: 'POST', body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q};out center 150;` }) }, 'The places service');
+  const ask = (url: string, ms: number) => getJson(url, { method: 'POST', signal: AbortSignal.timeout(ms), body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q.replace(/;?$/, ';')}out center 150;` }) }, 'The places service');
+  // The free main server is often overloaded, so a second public one is asked when it does not answer.
+  const j = settings().endpoints?.overpass ? await ask(base('overpass'), 25000) : await ask(base('overpass'), 9000).catch((e) => ask('https://overpass.private.coffee/api/interpreter', 25000).catch(() => { throw e; }));
   return j.elements.map((e: any): Found => {
     const t = e.tags ?? {}, street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
-    return { id: `${e.type}${e.id}`, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: t['name:en'] ?? t.name ?? t.operator ?? t.brand ?? kind.label.replace(/s$/, ''), kind: kind.id, address: [street, t['addr:city']].filter(Boolean).join(', ') || undefined, city: t['addr:city'], website: t.website ?? t['contact:website'], phone: t.phone ?? t['contact:phone'], commons: t.wikimedia_commons };
+    return { id: `${e.type}${e.id}`, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: t['name:en'] ?? t.name ?? t.operator ?? t.brand ?? ONE[kind.id] ?? kind.label.replace(/s$/, ''), kind: kind.id, address: [street, t['addr:city']].filter(Boolean).join(', ') || undefined, city: t['addr:city'], website: t.website ?? t['contact:website'], phone: t.phone ?? t['contact:phone'], commons: t.wikimedia_commons };
   }).filter((f: Found) => Number.isFinite(f.lat)).sort((x: Found, y: Found) => haversine(centre, x) - haversine(centre, y));
+}
+
+/** A kind of place in the part of the map in view, or a wider circle around it when the view is small or holds none. */
+export async function discoverNear(kind: (typeof KINDS)[number], b: [number, number, number, number], c: LatLon): Promise<Found[]> {
+  const around = (km: number): typeof b => { const dy = km / 111.195, dx = dy / Math.cos(c.lat * Math.PI / 180); return [Math.min(b[0], c.lon - dx), Math.min(b[1], c.lat - dy), Math.max(b[2], c.lon + dx), Math.max(b[3], c.lat + dy)]; };
+  const near = await discover(kind, around(kind.id === 'airport' ? 100 : 4), c);
+  return near.length || kind.id === 'airport' ? near : discover(kind, around(25), c);
 }
 
 /** Turns whatever was pasted or shared into a location, asking the server (or Android) to follow short links. */

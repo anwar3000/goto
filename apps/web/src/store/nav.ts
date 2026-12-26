@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { formatDistance, haversine, joinAt, joinRoutes, retraceRoute, routeFrom, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
+import { distinctRoutes, formatDistance, haversine, joinAt, joinRoutes, retraceRoute, routeFrom, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
 import { isNative, native } from '../lib/native.ts';
 import { onFix, useLoc } from '../lib/location.ts';
 import { getRoutes, planRoutes, withRoads } from '../lib/routing.ts';
@@ -8,8 +8,10 @@ import { patch, save, settings } from './data.ts';
 import { toast, ui, useUi } from './ui.ts';
 
 type Dest = LatLon & { name: string; poiId?: string };
-interface NavState { route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string }
-export const useNav = create<NavState>(() => ({ route: null, to: null, via: [], progress: null, rerouting: false, arrived: false, historyId: '' }));
+/** Another way to the same place that can still be taken from here, with what is left of it. */
+export interface Alt { route: Route; ms: number; m: number }
+interface NavState { alts: Alt[]; route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string }
+export const useNav = create<NavState>(() => ({ alts: [], route: null, to: null, via: [], progress: null, rerouting: false, arrived: false, historyId: '' }));
 
 let off: (() => void) | null = null, strayed = 0, lastReroute = 0, spoken = '', lock: { release(): Promise<void> } | null = null;
 
@@ -66,10 +68,40 @@ export async function otherRoutes(): Promise<void> {
   if (route?.back && to) await planPath(routeFrom(route, progress?.along ?? 0), to);
   else if (route && to) await planDrive(to, via.filter((v) => routeProgress(route, v).along > (progress?.along ?? 0)));
 }
+const altOf = (route: Route): Alt => ({ route, ms: route.duration * 1000, m: route.distance });
+const others = (r: { routes: Route[]; sel: number }): Alt[] => r.routes.filter((_, i) => i !== r.sel).map(altOf);
+/** One touch: sets off on the best way, with the other ways offered beside it. */
+export async function driveNow(to: Dest, record: boolean): Promise<void> {
+  const fix = useLoc.getState().fix;
+  if (!fix) throw new Error('Waiting for your GPS position. Try again when the blue dot appears.');
+  const { routes, ignored } = await planRoutes([fix, to]);
+  ui({ routes: { routes, sel: 0, to, via: [], ignored }, poiId: null });
+  await startDrive(record);
+  if (ignored) toast('Your route choices could not be applied just now. This is the ordinary route.', 'info');
+}
+/** Changes to one of the ways on offer. The one left stays on offer while it can still be reached. */
+export function switchTo(alt: Alt): void {
+  const old = useNav.getState(); if (!old.route || !old.alts.includes(alt)) return;
+  strayed = 0; spoken = '';
+  const back = altOf(old.route);
+  useNav.setState({ route: alt.route, progress: null, alts: [back, ...old.alts.filter((a) => a !== alt)] });
+  const f = useLoc.getState().fix; if (f) step(f);
+  say('Route changed.');
+}
+let looked = { along: 0, busy: false };
+/** Keeps the offer true: ways already driven past go, and every few kilometres new ones are looked for. */
+function refreshAlts(p: TrackPoint, pr: Progress) {
+  const { alts, route, to, via, rerouting } = useNav.getState(), reach = Math.max(120, (p.acc ?? 0) * 2);
+  if (alts.length) useNav.setState({ alts: alts.flatMap((a) => { const x = routeProgress(a.route, p); return x.offRoute < reach && x.remaining > 200 ? [{ ...a, ms: x.remainingMs, m: x.remaining }] : []; }) });
+  else if (route && to && !route.back && !via.length && !rerouting && !looked.busy && pr.remaining > 4000 && pr.offRoute < 40 && Math.abs(pr.along - looked.along) > 5000) {
+    looked = { along: pr.along, busy: true };
+    void planRoutes([p, to]).then(({ routes }) => { const now = useNav.getState(); if (now.route !== route || !now.progress) return; const rest = routeFrom(route, pr.along); useNav.setState({ alts: distinctRoutes([rest, ...routes]).slice(1).map(altOf) }); }, () => {}).finally(() => { looked.busy = false; });
+  }
+}
 export function takeRoute(): void {
   const r = useUi.getState().routes; if (!r) return;
   strayed = 0; spoken = '';
-  useNav.setState({ route: r.routes[r.sel], to: r.to, via: r.via, progress: null, arrived: false });
+  looked.along = 0; useNav.setState({ route: r.routes[r.sel], alts: others(r), to: r.to, via: r.via, progress: null, arrived: false });
   ui({ routes: null, snap: 0, section: 'map', follow: true });
   const f = useLoc.getState().fix; if (f) step(f);
 }
@@ -79,7 +111,7 @@ export async function startDrive(record: boolean): Promise<void> {
   if (!r) return;
   if (useNav.getState().route) stopDrive();
   const h: NavHistory = { id: crypto.randomUUID(), name: r.to.name, lat: r.to.lat, lon: r.to.lon, poiId: r.to.poiId, startedAt: Date.now(), distance: r.routes[r.sel].distance };
-  useNav.setState({ route: r.routes[r.sel], to: r.to, via: r.via, progress: null, arrived: false, rerouting: false, historyId: h.id });
+  looked.along = 0; useNav.setState({ route: r.routes[r.sel], alts: others(r), to: r.to, via: r.via, progress: null, arrived: false, rerouting: false, historyId: h.id });
   ui({ routes: null, found: [], foundSel: null, navSel: null, snap: 0, section: 'map', follow: true });
   strayed = 0; spoken = '';
   off?.(); off = onFix(step);
@@ -96,7 +128,7 @@ export function stopDrive(arrived = false) {
   off?.(); off = null;
   void awake(false);
   if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
-  useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
+  useNav.setState({ route: null, alts: [], to: null, via: [], progress: null, arrived: false });
   ui({ navSel: null, navSearch: false, routes: null, shared: null, found: [], foundSel: null });
 }
 
@@ -117,6 +149,7 @@ function step(p: TrackPoint) {
   if (!route || !to || arrived || (p.acc !== null && p.acc > 60)) return;
   const pr = routeProgress(route, p, progress?.along ?? 0);
   useNav.setState({ progress: pr });
+  refreshAlts(p, pr);
   // A path that ends where it begins would be over at once if being near the end were enough.
   if ((!route.back && haversine(p, to) < 40) || (pr.remaining < 25 && pr.offRoute < 40)) {
     say(`You have arrived at ${to.name}`);
@@ -149,7 +182,7 @@ export async function changeDrive(place: Dest, onTheWay: boolean): Promise<void>
       await save('nav', h); historyId = h.id;
     }
     strayed = 0; spoken = '';
-    useNav.setState({ route, to, via, progress: null, arrived: false, historyId });
+    looked.along = 0; useNav.setState({ route, alts: [], to, via, progress: null, arrived: false, historyId });
     ui({ navSel: null, follow: true });
     step(useLoc.getState().fix ?? p);
     say(onTheWay ? `Stopping at ${place.name} first.` : `Now going to ${place.name}.`);
@@ -160,7 +193,7 @@ export async function changeDrive(place: Dest, onTheWay: boolean): Promise<void>
 async function changeDriveBack(to: Dest, via: NavState['via']) {
   const p = useLoc.getState().fix;
   if (!p || !useNav.getState().route) return;
-  try { const [route] = await getRoutes([p, ...via, to], false); strayed = 0; spoken = ''; useNav.setState({ route, to, via, progress: null, arrived: false }); step(p); } catch (e) { toast((e as Error).message, 'error'); }
+  try { const [route] = await getRoutes([p, ...via, to], false); strayed = 0; spoken = ''; useNav.setState({ route, alts: [], to, via, progress: null, arrived: false }); step(p); } catch (e) { toast((e as Error).message, 'error'); }
 }
 
 async function reroute(p: TrackPoint, to: Dest) {
@@ -169,12 +202,12 @@ async function reroute(p: TrackPoint, to: Dest) {
     const { via, route, progress } = useNav.getState();
     if (route?.back) { // back onto the recorded path a little further on, not off to the quickest road
       const total = route.cum[route.cum.length - 1], on = joinAt(route, p, Math.min(total, progress?.along ?? 0)).along, rest = routeFrom(route, Math.min(Math.max(on, total - 1), on + 300)), [lead] = await getRoutes([p, rest.points[0]], false);
-      if (useNav.getState().route === route) { strayed = 0; spoken = ''; useNav.setState({ route: joinRoutes(lead, rest), progress: null }); say('Leading you back to your path.'); step(useLoc.getState().fix ?? p); }
+      if (useNav.getState().route === route) { strayed = 0; spoken = ''; useNav.setState({ route: joinRoutes(lead, rest), alts: [], progress: null }); say('Leading you back to your path.'); step(useLoc.getState().fix ?? p); }
       return;
     }
     const left = via.filter((v) => haversine(v, p) > 300 && (!route || routeProgress(route, v).along > (useNav.getState().progress?.along ?? 0)));
     const [r] = await getRoutes([p, ...left, to], false);
-    if (useNav.getState().route) { strayed = 0; spoken = ''; useNav.setState({ route: r, via: left, progress: null }); say('New route.'); step(useLoc.getState().fix ?? p); }
+    if (useNav.getState().route) { strayed = 0; spoken = ''; looked.along = 0; useNav.setState({ route: r, alts: [], via: left, progress: null }); say('New route.'); step(useLoc.getState().fix ?? p); }
   } catch { toast('You left the route and a new one could not be loaded. Still showing the old route.', 'error'); } finally { useNav.setState({ rerouting: false }); }
 }
 

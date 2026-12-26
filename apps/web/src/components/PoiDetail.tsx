@@ -3,7 +3,7 @@ import { ArrowLeft, Camera, Copy, Folder, Mic, Navigation, Pencil, Share2, Squar
 import { formatCoords, formatDistance, formatDuration, googleMapsLink, visitsOf, type Media, type Poi } from '@goto/shared';
 import { patch, save, saveMany, useData, useSettings } from '../store/data.ts';
 import { confirm, pickOnMap, report, toast, ui, useUi } from '../store/ui.ts';
-import { planDrive } from '../store/nav.ts';
+import { planDrive, useNav } from '../store/nav.ts';
 import { db } from '../lib/db/index.ts';
 import { mediaBlob } from '../lib/sync.ts';
 import { isNative, native } from '../lib/native.ts';
@@ -55,7 +55,7 @@ function MediaItem({ m }: { m: Media }) {
 
 export function PoiDetail({ id }: { id: string }) {
   const p = useData((s) => s.poi[id]), cats = useData((s) => s.category), media = useData((s) => s.media), stops = useData((s) => s.stop), { units } = useSettings();
-  const [folders, setFolders] = useState(false), [busy, setBusy] = useState(false), editing = useUi((s) => s.editPoi === id), one = useMemo(() => (p ? [p] : []), [p]), d = useDistances(one)[id];
+  const [folders, setFolders] = useState(false), [busy, setBusy] = useState(false), driving = useNav((x) => !!x.route), editing = useUi((s) => s.editPoi === id), one = useMemo(() => (p ? [p] : []), [p]), d = useDistances(one)[id];
   const visits = useMemo(() => (p ? visitsOf(p, Object.values(stops)) : []), [p, stops]), mine = Object.values(media).filter((m) => m.poiId === id).sort((a, b) => a.createdAt - b.createdAt);
   if (!p) return null;
   if (editing) return <PoiEditor p={p} />;
@@ -67,7 +67,7 @@ export function PoiDetail({ id }: { id: string }) {
       <h2 className="selectable text-xl leading-tight break-words">{p.name}</h2>
       {d?.m != null && <p className="num mt-1 font-semibold">{formatDistance(d.m, units)} away</p>}
       {place && <p className="text-sm break-words text-muted">{place}</p>}
-      <button className="plate my-3 flex min-h-16 w-full items-center justify-center gap-2.5 text-xl font-extrabold disabled:opacity-60" disabled={busy} onClick={() => { setBusy(true); void planDrive({ lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }).catch(report).finally(() => setBusy(false)); }}><Navigation className="fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>
+      {driving ? <button className="plate my-3 flex min-h-16 w-full items-center justify-center gap-2.5 text-lg font-extrabold disabled:opacity-60" disabled={busy} onClick={() => { setBusy(true); void planDrive({ lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }).catch(report).finally(() => setBusy(false)); }}><Navigation className="fill-white" />{busy ? 'Finding the way' : 'Drive here instead'}</button> : <div className="h-3" />}
       <div className="grid gap-2 @[160px]:grid-cols-3">
         {([['Edit', Pencil, () => ui({ editPoi: id })], ['Folders', Folder, () => setFolders(true)], ['Share', Share2, () => void share(p.name, `${p.name}\n${googleMapsLink(p)}`)]] as const).map(([label, I, run]) => <button key={label} className="flex min-h-11 min-w-0 items-center @[160px]:min-h-14 @[160px]:flex-col justify-center gap-1 rounded-lg bg-raised text-[12.5px] leading-none font-semibold" onClick={run}><I size={18} aria-hidden />{label}</button>)}
       </div>

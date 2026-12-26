@@ -15,7 +15,7 @@ import { PlacesPanel, QuickFavorites } from './components/PlacesPanel.tsx';
 import { PoiDetail } from './components/PoiDetail.tsx';
 import { AddPlaceButton, JustAdded } from './components/AddPlace.tsx';
 import { FoundPanel, SearchBox } from './components/Search.tsx';
-import { ActionBar, DriveBar, RoutePreview, SpeedChip } from './components/Drive.tsx';
+import { ActionBar, AltRoutes, DriveBar, RoutePreview, SpeedChip, useTarget } from './components/Drive.tsx';
 import { NearbyPanel, NearbyStrip } from './components/NearbyPanel.tsx';
 import { TripsPanel } from './components/TripsPanel.tsx';
 import { HistoryPanel } from './components/HistoryPanel.tsx';
@@ -38,7 +38,7 @@ function go(id: Section) {
 function useContent(wide: boolean): ReactNode {
   const { section, poiId, found, routes } = useUi(), has = useData((s) => !!poiId && !!s.poi[poiId]), nav = useNav((s) => !!s.route);
   if (routes) return <RoutePreview />;
-  if (nav && section === 'map') return <NearbyPanel />;
+  if (nav && section === 'map') return <><AltRoutes /><NearbyPanel /></>;
   if (has) return <PoiDetail id={poiId!} />;
   if (found.length) return <FoundPanel />;
   if (section === 'trips') return <TripsPanel />;
@@ -95,6 +95,7 @@ function Sheet({ children, contentKey, away }: { children: ReactNode; contentKey
 function PickBanner() { const p = useUi((s) => s.pick); return p ? <div className="plate absolute inset-x-3 top-[calc(var(--sat)+10px)] z-40 mx-auto flex max-w-md items-center gap-2 py-2 pr-2 pl-4"><p className="flex-1 text-lg font-bold">{p.title}</p><button className="min-h-11 rounded-lg px-3 font-semibold underline" onClick={() => p.done(null)}>Cancel</button></div> : null; }
 
 function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
+  const target = useTarget(), dock = useUi((s) => !!s.routes) || !!target;
   const nav = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), drawer = useUi((s) => !s.prefs.panelHidden) && wide, layout = useLayout(), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), busy = (nav && !planning) || replay || pick, short = layout === 'short', beside = short && !busy ? 348 : 0;
   const card = <><JustAdded />{replay && <ReplayBar />}</>;
   return (
@@ -105,11 +106,11 @@ function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
         {(snap < 2 || wide || short) && <div className="!pointer-events-none flex flex-wrap gap-2 [&>*]:pointer-events-auto">{!nav && <SpeedChip />}<RecBadge /><span className="ml-auto"><AddPlaceButton /></span></div>}
       </div>}
       {/* kept alive while hidden, so picking a spot or replaying a journey returns to the same place */}
-      {!wide && (!nav || planning) && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}{planning && <div className="h-20" />}</Sheet>}
-      {!wide && planning && !replay && !pick && <div className="absolute bottom-0 left-0 z-30 border-t border-line bg-panel p-2" style={{ width: short ? 348 : '100%', paddingBottom: nav ? 'calc(var(--sab) + 8px)' : 8 }}><ActionBar layout={layout} /></div>}
+      {!wide && (!nav || planning) && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}{dock && <div className="h-20" />}</Sheet>}
+      {!wide && dock && !replay && !pick && <div className="absolute bottom-0 left-0 z-30 border-t border-line bg-panel p-2" style={{ width: short ? 348 : '100%', paddingBottom: nav ? 'calc(var(--sab) + 8px)' : 8 }}><ActionBar layout={layout} /></div>}
       {!pick && <div className="pointer-events-none absolute inset-x-0 z-10 px-3 transition-[bottom] duration-200" style={{ left: beside, bottom: wide || busy || short ? 42 : snap === 0 ? 148 : 'calc(52% + 34px)', display: !wide && !short && snap === 2 && !busy ? 'none' : undefined }}>
-        {nav && !planning && !wide && <div className="pointer-events-auto"><NearbyStrip /></div>}
-        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><div className="!pointer-events-none [&>*]:pointer-events-auto">{!drawer && !replay && (wide || !planning) && <ActionBar layout={layout} floating />}</div>{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
+        {nav && !planning && !wide && <div className="pointer-events-auto"><AltRoutes strip /><NearbyStrip /></div>}
+        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><div className="!pointer-events-none [&>*]:pointer-events-auto">{!drawer && !replay && (wide || !dock) && <ActionBar layout={layout} floating />}</div>{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
         <div className="pointer-events-auto mx-auto max-w-md">{card}</div>
       </div>}
     </main>
