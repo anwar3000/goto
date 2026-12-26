@@ -1,0 +1,184 @@
+import { useEffect, useRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { AttributionControl, Map as GlMap, Marker, ScaleControl, setWorkerUrl, type GeoJSONSource, type StyleSpecification } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { bboxOf, sampleTrack, type LatLon } from '@goto/shared';
+import { useData, settings } from '../store/data.ts';
+import { report, toast, ui, useUi } from '../store/ui.ts';
+import { useNav } from '../store/nav.ts';
+import { useLoc } from '../lib/location.ts';
+import { useRec } from '../lib/recorder.ts';
+import { mapApi } from '../lib/mapapi.ts';
+import { isVisible, lookOf, openPoi } from '../lib/pois.ts';
+import { blankStyle, cacheable, installCache, loadStyle } from '../lib/mapstyle.ts';
+import { ICONS } from './Icons.tsx';
+
+setWorkerUrl(workerUrl);
+const icons = new Map<string, HTMLImageElement>();
+async function loadIcons() {
+  await new Promise((r) => setTimeout(r)); // React cannot render these from inside the effect that asks for them
+  await Promise.all(Object.entries(ICONS).map(async ([k, I]) => {
+    if (icons.has(k)) return;
+    const d = document.createElement('div'), root = createRoot(d);
+    flushSync(() => root.render(<I color="#fff" size={40} strokeWidth={2.4} />));
+    const img = new Image(40, 40); img.src = `data:image/svg+xml,${encodeURIComponent(d.innerHTML)}`;
+    root.unmount(); await img.decode(); icons.set(k, img);
+  }));
+}
+function pinImage(icon: string, color: string, big: boolean): ImageData {
+  const s = big ? 92 : 68, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d')!, r = s / 2;
+  x.fillStyle = '#fff'; x.beginPath(); x.roundRect(2, 2, s - 4, s - 4, s * 0.28); x.fill();
+  x.fillStyle = color; x.beginPath(); x.roundRect(7, 7, s - 14, s - 14, s * 0.22); x.fill();
+  const i = icons.get(icon) ?? icons.get('pin'), k = s * 0.54; if (i) x.drawImage(i, r - k / 2, r - k / 2, k, k);
+  return x.getImageData(0, 0, s, s);
+}
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const fc = (features: any[]): any => ({ type: 'FeatureCollection', features });
+const pt = (p: LatLon, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties });
+const line = (ps: LatLon[], properties: object = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: ps.map((p) => [p.lon, p.lat]) }, properties });
+
+export function MapView({ dark }: { dark: boolean }) {
+  const el = useRef<HTMLDivElement>(null), ref = useRef<GlMap | null>(null);
+  const styleId = useUi((s) => s.prefs.mapStyle), traffic = useUi((s) => s.prefs.traffic), online = useUi((s) => s.online);
+  const googleKey = useData((s) => s.settings.settings?.keys?.google);
+
+  useEffect(() => {
+    installCache();
+    let at = { c: [76.9366, 8.5241] as [number, number], z: 4 };
+    try { at = JSON.parse(localStorage.getItem('goto.view') ?? '') ?? at; } catch { /* first visit */ }
+    const map = new GlMap({
+      container: el.current!, style: blankStyle(dark), center: at.c, zoom: at.z, attributionControl: false, maxPitch: 60, fadeDuration: 150,
+      transformRequest: (url) => (cacheable(url) ? { url: url.replace('https://', 'kept://') } : { url }),
+    });
+    ref.current = map; mapApi.attach(map);
+    if (import.meta.env.DEV || location.hostname === 'localhost') (window as any).__map = map;
+    map.addControl(new AttributionControl({ compact: true }), 'bottom-left');
+    map.addControl(new ScaleControl({ maxWidth: 90 }), 'bottom-left');
+
+    const src = (id: string) => map.getSource(id) as GeoJSONSource | undefined;
+    const image = (icon: string, color: string, big: boolean) => { const id = `${big ? 'P' : 'p'}:${icon}:${color}`; if (!map.hasImage(id)) map.addImage(id, pinImage(icon, color, big), { pixelRatio: 2 }); return id; };
+
+    function drawPois() {
+      const { poi, category } = useData.getState(), { poiId, found, foundSel } = useUi.getState(), sel = poiId ? poi[poiId] : undefined;
+      src('pois')?.setData(fc(Object.values(poi).filter((p) => p.id !== poiId && isVisible(p, category)).map((p) => { const l = lookOf(p, category); return pt(p, { id: p.id, name: p.shortName || p.name, color: l.color, img: image(l.icon, l.color, false), fav: p.favorite ? 0 : 1 }); })));
+      const look = sel && lookOf(sel, category), f = found.find((x) => x.id === foundSel);
+      src('sel')?.setData(fc([...(sel ? [pt(sel, { name: sel.name, img: image(look!.icon, look!.color, true) })] : []), ...(f ? [pt(f, { name: f.name, img: image(f.kind && ICONS[f.kind] ? f.kind : 'pin', '#1D5FA8', true) })] : [])]));
+      src('found')?.setData(fc(found.filter((x) => x.id !== foundSel).map((x) => pt(x, { id: x.id, name: x.name, img: image(x.kind && ICONS[x.kind] ? x.kind : 'pin', '#1D5FA8', false) }))));
+    }
+    function drawLines() {
+      const { routes, tracks, stops } = useUi.getState(), nav = useNav.getState();
+      const rs = nav.route ? [line(nav.route.points, { main: 1, i: 0 })] : routes ? routes.routes.map((r, i) => line(r.points, { main: i === routes.sel ? 1 : 0, i })).sort((a, b) => (a.properties as any).main - (b.properties as any).main) : [];
+      src('route')?.setData(fc(rs));
+      src('route-ends')?.setData(fc([...(nav.route ? [...nav.via, nav.to!] : routes ? [...routes.via, routes.to] : [])].map((p, i, a) => pt(p, { n: i === a.length - 1 ? '' : String(i + 1), last: i === a.length - 1 ? 1 : 0 }))));
+      src('tracks')?.setData(fc(tracks.filter((t) => t.points.length > 1).map((t) => line(t.points, { color: t.color, id: t.id }))));
+      src('stops')?.setData(fc(stops.map((s, i) => pt(s, { id: s.id, n: String(i + 1) }))));
+    }
+    function drawLive() { const p = useRec.getState().points; src('live')?.setData(fc(p.length > 1 ? [line(p)] : [])); }
+
+    function decorate() {
+      if (map.getSource('pois')) return;
+      for (const id of ['tracks', 'live', 'route', 'route-ends', 'stops', 'found', 'sel']) map.addSource(id, { type: 'geojson', data: fc([]) });
+      map.addSource('pois', { type: 'geojson', data: fc([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 13 });
+      const text = !!map.getStyle().glyphs, font = { 'text-font': ['Noto Sans Bold'] }, round = { 'line-cap': 'round', 'line-join': 'round' } as const;
+      const halo = { 'text-color': dark ? '#fff' : '#14211C', 'text-halo-color': dark ? '#0F1613' : '#fff', 'text-halo-width': 1.6 };
+      map.addLayer({ id: 'tracks-case', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8 } });
+      map.addLayer({ id: 'tracks', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
+      map.addLayer({ id: 'live', type: 'line', source: 'live', layout: round, paint: { 'line-color': '#C2261C', 'line-width': 4 } });
+      map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 12 } });
+      map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['case', ['==', ['get', 'main'], 1], '#00804F', '#8A9A91'], 'line-width': ['case', ['==', ['get', 'main'], 1], 8, 6] } });
+      map.addLayer({ id: 'route-ends', type: 'circle', source: 'route-ends', paint: { 'circle-radius': 9, 'circle-color': ['case', ['==', ['get', 'last'], 1], '#00603F', '#fff'], 'circle-stroke-color': ['case', ['==', ['get', 'last'], 1], '#fff', '#00603F'], 'circle-stroke-width': 3 } });
+      map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-radius': 9, 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'clusters', type: 'circle', source: 'pois', filter: ['has', 'point_count'], paint: { 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5, 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 20, 50, 25] } });
+      map.addLayer({ id: 'found', type: 'symbol', source: 'found', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true } });
+      map.addLayer({ id: 'pois', type: 'symbol', source: 'pois', filter: ['!', ['has', 'point_count']], layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, 'symbol-sort-key': ['get', 'fav'], ...(text ? { ...font, 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.7], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 } : {}) } as any, paint: text ? halo : {} });
+      map.addLayer({ id: 'sel', type: 'symbol', source: 'sel', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, ...(text ? { ...font, 'text-field': ['get', 'name'], 'text-size': 14, 'text-offset': [0, 1.9], 'text-anchor': 'top', 'text-optional': true } : {}) } as any, paint: text ? halo : {} });
+      if (text) {
+        map.addLayer({ id: 'cluster-n', type: 'symbol', source: 'pois', filter: ['has', 'point_count'], layout: { ...font, 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 13, 'text-allow-overlap': true } as any, paint: { 'text-color': '#fff' } });
+        map.addLayer({ id: 'stop-n', type: 'symbol', source: 'stops', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#fff' } });
+        map.addLayer({ id: 'via-n', type: 'symbol', source: 'route-ends', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#00603F' } });
+      }
+      drawPois(); drawLines(); drawLive();
+    }
+    const iconsReady = loadIcons().catch(() => {});
+    map.on('style.load', () => void iconsReady.then(() => { if (ref.current === map) decorate(); }));
+
+    // ---- you, and the replay vehicle ----
+    const meEl = document.createElement('div'); meEl.className = 'me';
+    const me = new Marker({ element: meEl, rotationAlignment: 'map', pitchAlignment: 'viewport' }); meEl.setAttribute('aria-label', 'Your location');
+    const carEl = document.createElement('div'); carEl.className = 'vehicle';
+    carEl.innerHTML = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#fff"/><path d="M17 5l9 21-9-5-9 5z" fill="#C2261C"/></svg>';
+    const car = new Marker({ element: carEl, rotationAlignment: 'map', pitchAlignment: 'viewport' });
+    let placed = false, first = true;
+    const drawMe = () => {
+      const { fix, status } = useLoc.getState();
+      if (!fix) return;
+      const nav = useNav.getState(), p = nav.progress && nav.progress.offRoute < 30 ? nav.progress.snapped : fix;
+      me.setLngLat([p.lon, p.lat]); if (!placed) { me.addTo(map); placed = true; }
+      const moving = fix.heading !== null && (fix.speed ?? 0) > 1;
+      meEl.style.setProperty('--arrow', moving ? 'block' : 'none'); if (moving) me.setRotation(fix.heading!);
+      meEl.dataset.stale = status === 'searching' ? '1' : '0';
+      if (!useUi.getState().follow || useUi.getState().pick) return;
+      if (nav.route) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16), bearing: moving ? fix.heading! : map.getBearing(), pitch: 45, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 60, left: 0, right: 0 }, duration: 900, easing: (t) => t });
+      else if (first) { first = false; map.jumpTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14), padding: mapApi.pad() }); }
+      else if (!map.isMoving()) map.easeTo({ center: [p.lon, p.lat], padding: mapApi.pad(), duration: 600 });
+    };
+    let lastReplay = 0;
+    const drawCar = () => {
+      const { replay, tracks } = useUi.getState(), t = replay && tracks.find((x) => x.id === replay.trackId), s = t && sampleTrack(t.points, replay.t);
+      if (!s) { car.remove(); return; }
+      car.setLngLat([s.point.lon, s.point.lat]).addTo(map); if (s.heading !== null) car.setRotation(s.heading);
+      if (replay.playing && Date.now() - lastReplay > 400 && !map.getBounds().contains([s.point.lon, s.point.lat])) { lastReplay = Date.now(); map.easeTo({ center: [s.point.lon, s.point.lat], duration: 350 }); }
+    };
+
+    const offs = [
+      useData.subscribe((s, o) => { if (s.poi !== o.poi || s.category !== o.category) drawPois(); }),
+      useUi.subscribe((s, o) => {
+        if (s.poiId !== o.poiId || s.found !== o.found || s.foundSel !== o.foundSel) drawPois();
+        if (s.routes !== o.routes || s.tracks !== o.tracks || s.stops !== o.stops) drawLines();
+        if (s.replay !== o.replay || s.tracks !== o.tracks) drawCar();
+        if (s.follow && !o.follow && useNav.getState().route) drawMe();
+      }),
+      useNav.subscribe((s, o) => { if (s.route !== o.route) { drawLines(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
+      useRec.subscribe(drawLive), useLoc.subscribe(drawMe),
+    ];
+    drawMe(); // the first position may have arrived before the map did
+
+    for (const ev of ['dragstart', 'wheel'] as const) map.on(ev, () => { if (useUi.getState().follow) ui({ follow: false }); });
+    map.on('moveend', () => { const c = map.getCenter(); try { localStorage.setItem('goto.view', JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch { /* not remembered */ } });
+    const hit = (p: { x: number; y: number }, layers: string[]) => { const l = layers.filter((x) => map.getLayer(x)); return l.length ? map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: l }) : []; };
+    map.on('click', (e) => {
+      const st = useUi.getState();
+      if (st.pick) { st.pick.done({ lat: e.lngLat.lat, lon: e.lngLat.lng }); return; }
+      const f = hit(e.point, ['pois', 'found', 'clusters', 'stops', 'route'])[0];
+      if (!f) { if (st.poiId || st.foundSel) ui({ poiId: null, foundSel: null, snap: 0 }); return; }
+      const at = (f.geometry as any).coordinates;
+      if (f.layer.id === 'clusters') void src('pois')!.getClusterExpansionZoom(f.properties.cluster_id).then((z) => map.easeTo({ center: at, zoom: Math.max(z, map.getZoom() + 1) }));
+      else if (f.layer.id === 'pois') openPoi(f.properties.id);
+      else if (f.layer.id === 'found') ui({ foundSel: f.properties.id, snap: 1 });
+      else if (f.layer.id === 'route' && st.routes) ui({ routes: { ...st.routes, sel: f.properties.i } });
+      else if (f.layer.id === 'stops') document.getElementById(`stop-${f.properties.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+    map.on('mousemove', (e) => { map.getCanvas().style.cursor = useUi.getState().pick ? 'crosshair' : hit(e.point, ['pois', 'found', 'clusters']).length ? 'pointer' : ''; });
+    let complained = 0;
+    map.on('error', (e) => { if (navigator.onLine && Date.now() - complained > 60000 && /Map server error|Failed to fetch/.test(e.error?.message ?? '')) { complained = Date.now(); toast('Some map tiles could not be loaded.', 'info'); } });
+    const ro = new ResizeObserver(() => map.resize()); ro.observe(el.current!);
+    return () => { offs.forEach((f) => f()); ro.disconnect(); mapApi.attach(null); ref.current = null; map.remove(); };
+    // The map is created once; theme and provider changes are handled below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    const set = (s: StyleSpecification) => { if (live) ref.current?.setStyle(s, { diff: false }); };
+    loadStyle(styleId, dark, googleKey, traffic).then(set).catch((e) => { set(blankStyle(dark)); if (navigator.onLine && live) report(/^Google/.test(e.message) ? e : new Error('The map could not be loaded. Your places still show; try another map in the layers menu.')); });
+    return () => { live = false; };
+  }, [styleId, dark, googleKey, traffic, online]);
+
+  // Two elements: MapLibre sets position: relative on its own container.
+  return <div className="absolute inset-0" data-testid="map"><div ref={el} className="h-full w-full" /></div>;
+}
+export const fitVisible = () => { const { poi, category } = useData.getState(), b = bboxOf(Object.values(poi).filter((p) => isVisible(p, category))); if (b) { ui({ follow: false }); mapApi.fit(b); } else toast('No places to show yet.', 'info'); };
+export const units = () => settings().units;

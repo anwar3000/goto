@@ -1,0 +1,196 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fakes } from './fakes.ts';
+
+const isFold = () => test.info().project.name === 'fold';
+const tab = (p: Page, n: string) => p.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: n });
+const expand = async (p: Page) => { if (isFold()) while (await p.getByRole('button', { name: 'Expand panel' }).count()) { await p.getByRole('button', { name: 'Expand panel' }).press('Enter'); await p.waitForTimeout(260); } };
+const shot = (p: Page, n: string) => p.screenshot({ path: `test-results/shots/${test.info().project.name}-${n}.png` });
+const search = (p: Page) => p.getByRole('textbox', { name: 'Search or paste a map link' });
+/** Everything on this device, straight from its database. */
+const stored = (p: Page, store: string) => p.evaluate((s) => new Promise<any[]>((ok, no) => { const r = indexedDB.open('goto'); r.onsuccess = () => { const q = r.result.transaction(s).objectStore(s).getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; q.onerror = () => no(q.error); }; }), store);
+const recs = async (p: Page, type: string) => (await stored(p, 'records')).filter((r) => r.type === type && !r.deleted).map((r) => r.data);
+
+test.beforeEach(async ({ page }) => {
+  await fakes(page);
+  page.on('pageerror', (e) => { throw e; });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Add place' })).toBeVisible();
+  await expect(page.getByLabel('GPS good')).toBeVisible();
+});
+async function addHere(p: Page, name: string, lat: number, lon: number, folder?: string) {
+  await p.context().setGeolocation({ latitude: lat, longitude: lon, accuracy: 5 }); await p.waitForTimeout(150);
+  await p.getByRole('button', { name: 'Add place' }).click();
+  const card = p.getByRole('region', { name: 'Place saved' });
+  await card.getByRole('button', { name: 'Rename' }).click(); await p.getByLabel('Name', { exact: true }).fill(name); await p.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(card).toContainText(`Saved: ${name}`);
+  if (folder) { await card.getByRole('button', { name: 'Folder' }).click(); await p.getByRole('dialog').getByRole('button', { name: folder, exact: true }).click(); }
+  await card.getByRole('button', { name: 'Done' }).click();
+}
+
+test('the right layout for this screen', async ({ page }) => {
+  await expect(page.getByTestId('map').locator('canvas')).toBeVisible(); expect((await page.getByTestId('map').locator('canvas').boundingBox())!.height).toBeGreaterThan(600); await expect(page.locator('.me')).toBeInViewport();
+  for (const s of ['Map', 'Places', 'Trips', 'History', 'Favorites', 'Settings']) await expect(tab(page, s)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (isFold()) await expect(page.getByRole('button', { name: 'Expand panel' })).toBeVisible();
+  else {
+    const side = page.getByLabel('Side panel', { exact: true }), sep = page.getByRole('separator'), w = async () => (await side.boundingBox())!.width / 832;
+    expect(await w()).toBeCloseTo(0.3, 1);
+    const b = (await sep.boundingBox())!; await page.mouse.move(b.x + 4, 300); await page.mouse.down(); await page.mouse.move(700, 300, { steps: 5 }); await page.mouse.up();
+    expect(await w()).toBeCloseTo(0.4, 1);
+    await page.reload(); await expect(side).toBeVisible(); expect(await w()).toBeCloseTo(0.4, 1);
+    await page.setViewportSize({ width: 411, height: 960 }); await expect(page.getByRole('button', { name: 'Expand panel' })).toBeVisible(); // folding the phone
+  }
+  await shot(page, 'map');
+});
+
+test('one touch saves the place, even offline', async ({ page, context }) => {
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Add place' }).click();
+  await expect(page.getByRole('region', { name: 'Place saved' })).toContainText('Important Location');
+  await shot(page, 'saved');
+  const [p] = await recs(page, 'poi'); expect(p).toMatchObject({ name: 'Important Location', lat: 8.5241, lon: 76.9366, accuracy: 6, source: 'gps' });
+  await context.setOffline(false); await page.reload(); await tab(page, 'Places').click();
+  await expect(page.getByRole('treeitem', { name: 'Uncategorized' })).toContainText('Important Location');
+});
+
+test('duplicates are offered a merge', async ({ page }) => {
+  await addHere(page, 'Tea stall', 8.5, 76.9);
+  await page.context().setGeolocation({ latitude: 8.5001, longitude: 76.9, accuracy: 5 }); await page.waitForTimeout(150);
+  await page.getByRole('button', { name: 'Add place' }).click();
+  await expect(page.getByText(/You already have Tea stall, 11 m/)).toBeVisible();
+  await page.getByRole('button', { name: 'Merge them' }).click(); await expect(page.getByText('Merged into Tea stall')).toBeVisible();
+  expect(await recs(page, 'poi')).toHaveLength(1);
+});
+
+test('coordinates and map links become places', async ({ page }) => {
+  const paste = async (t: string) => { await search(page).fill(t); await search(page).press('Enter'); };
+  await paste('10.0889, 77.0595'); await expect(page.getByRole('region', { name: 'Place saved' })).toContainText('10.088900, 77.059500'); await page.getByRole('button', { name: 'Done' }).click();
+  await paste('https://www.google.com/maps/place/Burj+Khalifa/@25.19,55.27,17z/data=!3d25.197197!4d55.274376'); await expect(page.getByRole('region', { name: 'Place saved' })).toContainText('Burj Khalifa'); await page.getByRole('button', { name: 'Done' }).click();
+  await paste('https://maps.app.goo.gl/x'); await expect(page.getByText(/Sign in first/)).toBeVisible();
+  expect((await recs(page, 'poi')).map((p) => p.lat).sort()).toEqual([10.0889, 25.197197]);
+});
+
+test('folders, sorting, drag and drop, and confirmed deletes', async ({ page }) => {
+  await addHere(page, 'Far Hotel', 8.70, 76.9366, 'Hotels'); await addHere(page, 'Near Hotel', 8.53, 76.9366, 'Hotels'); await addHere(page, 'Loose', 8.55, 76.9366);
+  await page.context().setGeolocation({ latitude: 8.52, longitude: 76.9366, accuracy: 5 });
+  await tab(page, 'Places').click(); await expand(page);
+  const hotels = page.getByRole('treeitem', { name: 'Hotels' }); await hotels.getByRole('button', { name: /^Hotels/ }).click();
+  const names = async () => (await hotels.getByRole('group').innerText()).match(/Far Hotel|Near Hotel|Loose/g);
+  await expect.poll(names).toEqual(['Near Hotel', 'Far Hotel']);
+  await expect(hotels).toContainText('1.1 km');
+  await page.context().setGeolocation({ latitude: 8.72, longitude: 76.9366, accuracy: 5 }); await expect.poll(names).toEqual(['Far Hotel', 'Near Hotel']); // the list follows you
+  await page.getByRole('button', { name: 'Nearest first' }).click(); await page.getByRole('radio', { name: 'Nearest by road' }).click(); await page.getByRole('button', { name: 'Done' }).click();
+  await expect(hotels).toContainText('by road');
+  await page.getByRole('button', { name: 'Move Loose' }).scrollIntoViewIfNeeded();
+  const h = (await page.getByRole('button', { name: 'Move Loose' }).boundingBox())!, t = (await hotels.getByRole('button', { name: /^Hotels/ }).boundingBox())!;
+  await page.mouse.move(h.x + 10, h.y + 10); await page.mouse.down(); await page.mouse.move(h.x, h.y - 20, { steps: 4 }); await page.mouse.move(t.x + 60, t.y + 24, { steps: 12 }); await page.mouse.up();
+  await expect(page.getByText('Moved to Hotels')).toBeVisible(); await expect(hotels.getByRole('group')).toContainText('Loose');
+  await shot(page, 'places');
+  await page.getByRole('button', { name: 'New folder' }).click(); await page.getByLabel('Name', { exact: true }).fill('Kerala'); await page.getByRole('button', { name: 'Create folder' }).click(); await expect(page.getByRole('treeitem', { name: 'Kerala' })).toBeVisible();
+  await page.getByRole('button', { name: 'Select several' }).click(); await hotels.getByRole('button', { name: /Far Hotel/ }).click(); await hotels.getByRole('button', { name: /Near Hotel/ }).click();
+  await page.getByRole('button', { name: 'Move selected' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Kerala', exact: true }).click(); await expect(page.getByText('Moved 2 places')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit or move folder Kerala' }).click(); await page.getByRole('button', { name: 'Delete', exact: true }).click(); await expect(page.getByText(/2 places inside are kept/)).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click(); expect((await recs(page, 'category')).some((c) => c.name === 'Kerala')).toBe(true);
+  expect(await recs(page, 'poi')).toHaveLength(3);
+});
+
+test('search a country, explore an area and save the results', async ({ page }) => {
+  await search(page).fill('Switzerland'); await page.getByRole('button', { name: /Switzerland/ }).first().click();
+  await expect(page.getByRole('button', { name: 'Explore here' })).toBeVisible(); await page.getByRole('button', { name: 'Back to results' }).click();
+  await page.getByRole('button', { name: 'Go to my location' }).click(); await page.waitForTimeout(800);
+  await search(page).click(); await page.getByRole('button', { name: 'Hotels', exact: true }).last().click();
+  await expect(page.getByRole('heading', { name: 'Hotels' })).toBeVisible(); await expect(page.getByRole('button', { name: /Hotel Two/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Save all' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Hotels' }).click(); await expect(page.getByText('Saved 2 places')).toBeVisible();
+  expect((await recs(page, 'poi')).map((p) => p.name).sort()).toEqual(['Hotel One', 'Hotel Two']);
+});
+
+/** Drives through the points, one reading every `ms` of page time. */
+async function drive(p: Page, pts: [number, number][], ms = 60) { for (const [lat, lon] of pts) { await p.context().setGeolocation({ latitude: lat, longitude: lon, accuracy: 5 }); await p.waitForTimeout(ms); } }
+
+test('Drive me: route, turn-by-turn, rerouting, arrival and a recorded journey', async ({ page }) => {
+  await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 });
+  await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Airport/ }).first().click();
+  await expect(page.getByText('8.540000')).toBeVisible(); await shot(page, 'place');
+  await page.getByRole('button', { name: 'Drive me' }).click();
+  await expect(page.getByRole('radio', { name: /NH 66/ })).toBeVisible(); await page.waitForTimeout(900); await shot(page, 'route');
+  await page.getByRole('button', { name: 'Start navigation' }).click();
+  const bar = page.getByRole('region', { name: 'Navigation' });
+  await expect(bar).toContainText('Turn right onto Airport Road'); await expect(bar).toContainText('––'); // no speed from this receiver, so none is shown
+  await drive(page, [[8.526, 76.9366], [8.53, 76.9366], [8.5395, 76.9366]]); await expect(bar).toContainText(/\d\d m/); await page.waitForTimeout(900); await shot(page, 'driving');
+  const rerouted = page.waitForRequest(/route\/v1\/driving\/76\.936600,8\.54/); // missed the turn and kept going: a new route from where we are now
+  await drive(page, Array.from({ length: 5 }, (_, i) => [8.545 + i * 0.0002, 76.9366]), 200); await rerouted; await expect(bar).not.toContainText('Off the route'); await expect(bar).toContainText('Turn right onto Airport Road');
+  await drive(page, [[8.541, 76.9366], [8.54, 76.938]], 200); await expect(bar).toContainText('Arrive at your destination');
+  await drive(page, [[8.5402, 76.9495], [8.54, 76.95]]); await expect(bar).toContainText('You have arrived at Airport');
+  await page.getByRole('button', { name: 'End navigation' }).click();
+  await expect(page.getByRole('button', { name: 'Recording' })).toBeVisible();
+  expect((await stored(page, 'points')).length).toBeGreaterThan(8); expect((await recs(page, 'nav'))[0]).toMatchObject({ name: 'Airport', arrived: true });
+});
+
+const gpx = () => { // 26 December: 6 km, a 20 minute stop at the hotel, 3 km more
+  let t = Date.parse('2026-12-20T04:00:00Z'), lat = 8.5, s = ''; const add = (sec: number) => { s += `<trkpt lat="${lat.toFixed(6)}" lon="76.9"><time>${new Date(t).toISOString()}</time></trkpt>`; t += sec * 1000; };
+  for (let i = 0; i < 300; i++) { add(1); lat += 0.00018; } for (let i = 0; i < 40; i++) add(30); for (let i = 0; i < 150; i++) { add(1); lat += 0.00018; } add(1);
+  return `<gpx><trk><name>Morning drive</name><trkseg>${s}</trkseg></trk></gpx>`;
+};
+async function importGpx(page: Page) {
+  await tab(page, 'Settings').click(); await page.getByRole('button', { name: 'Import GPX, KML, GeoJSON or CSV' }).click();
+  await page.locator('dialog input[type=file]').setInputFiles({ name: 'day.gpx', mimeType: 'application/gpx+xml', buffer: Buffer.from(gpx()) }); await expect(page.getByText('Imported 1 journey.')).toBeVisible();
+  await tab(page, 'History').click(); await page.getByLabel('Month', { exact: true }).selectOption('12'); await page.getByLabel('Year', { exact: true }).selectOption('2026');
+}
+
+test('history: calendar, stops, previous visits, replay, range and statistics', async ({ page }) => {
+  await importGpx(page); await expand(page); await page.getByRole('button', { name: /20 December, 1 journey/ }).click();
+  const j = page.getByRole('region', { name: /^Journey at/ }); await expect(j).toContainText(/9\.0 km/); await expect(j).toContainText('Stayed 20 min');
+  await expect(j).toContainText('MG Road', { timeout: 10000 }); await shot(page, 'history');
+  await j.getByRole('button', { name: 'Rename stop' }).first().click(); await page.getByLabel('Name', { exact: true }).fill('Hotel XYZ'); await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await j.getByRole('button', { name: 'Save stop as a place' }).first().click(); await expect(j.getByRole('button', { name: 'Open' })).toBeVisible();
+  await j.getByRole('button', { name: 'Play this journey' }).click(); const r = page.getByRole('region', { name: 'Journey replay' }); const before = await r.innerText(); await page.waitForTimeout(500); expect(await r.innerText()).not.toBe(before);
+  await r.getByRole('radio', { name: '10x' }).click(); await r.getByRole('button', { name: 'Pause' }).click(); await r.getByRole('slider').fill(String(Date.parse('2026-12-20T04:10:00Z'))); await expect(r).toContainText('Stopped at Hotel XYZ'); await shot(page, 'replay');
+  await r.getByRole('button', { name: 'Close replay' }).click();
+  await page.getByRole('tab', { name: 'Where have I been?' }).click(); await expand(page); await page.getByLabel('From').fill('2026-12-01'); await page.getByLabel('To', { exact: true }).fill('2026-12-26'); const day = page.getByRole('checkbox', { name: /20 December/ }); await expect(day).toBeChecked(); await expect(j).toBeVisible(); await day.uncheck(); await expect(j).toBeHidden(); await day.check();
+  await page.getByRole('button', { name: 'Travel statistics' }).click(); await expect(page.getByText('Days travelling')).toBeVisible(); await expect(page.getByRole('region', { name: 'Travel statistics' })).toContainText('9.0 km'); await shot(page, 'stats'); await page.getByRole('button', { name: 'Back to the map' }).click();
+  await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Hotel XYZ/ }).click(); await expand(page); await expect(page.getByText(/stayed 20 min/)).toBeVisible();
+  const [t] = await recs(page, 'track'); expect((await stored(page, 'points')).length).toBe(t.pointCount);
+});
+
+test('trips: plan, best order, export', async ({ page }) => {
+  await addHere(page, 'C', 8.7, 76.9366); await addHere(page, 'B', 8.6, 76.9366); await addHere(page, 'A', 8.53, 76.9366);
+  await tab(page, 'Trips').click(); await page.getByRole('button', { name: 'New trip' }).click(); await page.getByLabel('Name', { exact: true }).fill('Coast road'); await page.getByRole('button', { name: 'Create trip' }).click();
+  for (const n of ['A', 'C', 'B']) { await page.getByRole('button', { name: 'Add stop' }).click(); await page.getByRole('dialog').getByRole('button', { name: n, exact: true }).click(); }
+  await page.getByRole('button', { name: 'Best order' }).click(); await expect(page.getByText(/Reordered by driving time/)).toBeVisible(); await expect(page.getByText(/of driving$/)).toBeVisible();
+  expect((await recs(page, 'trip'))[0].stops.map((s: any) => s.name)).toEqual(['A', 'B', 'C']); await page.waitForTimeout(800); await shot(page, 'trip');
+  await page.getByRole('button', { name: 'Share or export' }).click(); const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'GPX file' }).click()]);
+  expect(readFileSync((await d.path())!, 'utf8').match(/<rtept/g)).toHaveLength(3);
+});
+
+test('sync: offline work reaches a second device, and a deleted journey is erased', async ({ page, browser }) => {
+  const user = test.info().project.name, login = async (p: Page) => { await tab(p, 'Settings').click(); await p.getByLabel('Username').fill(user); await p.getByLabel('Password').fill('test-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await expect(p.getByText('Everything is uploaded.')).toBeVisible({ timeout: 20000 }); };
+  await page.context().setOffline(true); await page.getByRole('button', { name: 'Add place' }).click(); await page.context().setOffline(false);
+  const card = page.getByRole('region', { name: 'Place saved' }); await card.locator('input[type=file]').setInputFiles('public/icon-192.png'); await expect(page.getByText('Photo added')).toBeVisible(); await card.getByRole('button', { name: 'Done' }).click();
+  await importGpx(page); await login(page); await shot(page, 'settings');
+  const ctx = await browser.newContext({ ...test.info().project.use, storageState: undefined }), two = await ctx.newPage(); await fakes(two); await two.goto('/'); await login(two);
+  await tab(two, 'History').click(); await two.getByLabel('Month', { exact: true }).selectOption('12'); await two.getByLabel('Year', { exact: true }).selectOption('2026'); await expand(two); await two.getByRole('button', { name: /20 December, 1/ }).click(); await expect(two.getByRole('region', { name: /^Journey at/ })).toBeVisible();
+  await expect.poll(async () => (await stored(two, 'points')).length).toBe((await stored(page, 'points')).length); // every point, fetched on demand
+  await tab(two, 'Places').click(); await two.getByRole('button', { name: /^Important Location/ }).click(); await expand(two); await expect(two.getByRole('button', { name: 'Open photo' })).toBeVisible();
+  await tab(two, 'History').click(); await expand(two); await two.getByRole('button', { name: /20 December, 1/ }).click(); await two.getByRole('button', { name: 'Delete this journey' }).click(); await two.getByRole('button', { name: 'Delete journey' }).click(); await expect(two.getByText('Journey deleted')).toBeVisible();
+  await expect.poll(async () => { await tab(page, 'Settings').click(); await page.getByRole('button', { name: 'Sync now' }).click().catch(() => {}); return (await stored(page, 'points')).length; }, { timeout: 15000, intervals: [1500] }).toBe(0);
+  await ctx.close();
+});
+
+test('backup and restore', async ({ page }) => {
+  await importGpx(page); await addHere(page, 'Keep me', 8.4, 76.8); await tab(page, 'Settings').click();
+  const n = (await stored(page, 'points')).length, [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Back up everything to a file' }).click()]), file = readFileSync((await d.path())!);
+  await page.getByRole('button', { name: 'Remove data from this device' }).click(); await expect(page.getByText(/have NOT been uploaded/)).toBeVisible(); await page.getByRole('button', { name: 'Remove from this device' }).click(); await expect(page.getByText('Removed from this device')).toBeVisible(); expect(await stored(page, 'points')).toHaveLength(0);
+  await page.locator('input[accept*=".json"]').first().setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: file }); await expect(page.getByText(/Restored \d+ items and 1 recorded/)).toBeVisible();
+  expect(await stored(page, 'points')).toHaveLength(n); expect((await recs(page, 'poi'))[0].name).toBe('Keep me');
+});
+
+test('dark theme and a phone held sideways', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' }); await addHere(page, 'Viewpoint', 8.53, 76.94, 'Tourist Attractions'); await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Viewpoint/ }).or(page.getByRole('treeitem', { name: 'Tourist Attractions' }).getByRole('button', { name: /^Tourist/ })).first().click(); await page.waitForTimeout(500); await shot(page, 'dark');
+  await page.setViewportSize({ width: 960, height: 411 }); await page.waitForTimeout(500); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight)).toBe(true); await shot(page, 'sideways');
+});
+
+test('without any map service the app still works', async ({ page }) => {
+  await page.unrouteAll(); await fakes(page, { down: true }); await page.reload();
+  await expect(page.getByText(/map could not be loaded/)).toBeVisible(); await addHere(page, 'Still works', 8.5, 76.9); expect(await recs(page, 'poi')).toHaveLength(1);
+});

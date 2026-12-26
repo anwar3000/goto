@@ -1,0 +1,13 @@
+node_modules
+dist
+.env
+*.jks
+*.keystore
+*.apk
+*.aab
+.DS_Store
+test-results
+playwright-report
+data/
+backups/
+local.properties

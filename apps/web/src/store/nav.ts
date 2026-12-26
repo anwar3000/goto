@@ -1,0 +1,84 @@
+import { create } from 'zustand';
+import { formatDistance, haversine, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
+import { isNative, native } from '../lib/native.ts';
+import { onFix, useLoc } from '../lib/location.ts';
+import { getRoutes } from '../lib/routing.ts';
+import { startRecording, useRec } from '../lib/recorder.ts';
+import { patch, save, settings } from './data.ts';
+import { toast, ui, useUi } from './ui.ts';
+
+type Dest = LatLon & { name: string; poiId?: string };
+interface NavState { route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string }
+export const useNav = create<NavState>(() => ({ route: null, to: null, via: [], progress: null, rerouting: false, arrived: false, historyId: '' }));
+
+let off: (() => void) | null = null, strayed = 0, lastReroute = 0, spoken = '', lock: { release(): Promise<void> } | null = null;
+
+export function say(text: string) {
+  if (!settings().voice) return;
+  if (isNative) { void native.speak({ text }); return; }
+  if ('speechSynthesis' in window) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); }
+}
+async function awake(on: boolean) {
+  if (isNative) return void native.keepAwake({ on });
+  try { if (on) lock = await (navigator as unknown as { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null; else { await lock?.release(); lock = null; } } catch { /* not supported or refused: the screen just sleeps as usual */ }
+}
+
+/** Shows ways to get there. Nothing starts until the driver presses Start. */
+export async function planDrive(to: Dest, via: (LatLon & { name: string })[] = [], from?: LatLon): Promise<void> {
+  const start = from ?? useLoc.getState().fix;
+  if (!start) throw new Error('Waiting for your GPS position. Try again when the blue dot appears.');
+  const routes = await getRoutes([start, ...via, to]);
+  ui({ routes: { routes, sel: 0, to, via }, poiId: null, found: [], snap: 1, follow: false });
+}
+
+export async function startDrive(record: boolean): Promise<void> {
+  const r = useUi.getState().routes;
+  if (!r) return;
+  const h: NavHistory = { id: crypto.randomUUID(), name: r.to.name, lat: r.to.lat, lon: r.to.lon, poiId: r.to.poiId, startedAt: Date.now(), distance: r.routes[r.sel].distance };
+  useNav.setState({ route: r.routes[r.sel], to: r.to, via: r.via, progress: null, arrived: false, rerouting: false, historyId: h.id });
+  ui({ routes: null, snap: 0, section: 'map', follow: true });
+  strayed = 0; spoken = '';
+  off?.(); off = onFix(step);
+  const f = useLoc.getState().fix; if (f) step(f);
+  void awake(true);
+  say(`Starting. ${r.routes[r.sel].steps[0]?.text ?? ''}`);
+  await save('nav', h);
+  if (record && !useRec.getState().trackId) await startRecording(true);
+}
+export function stopDrive(arrived = false) {
+  const n = useNav.getState();
+  off?.(); off = null;
+  void awake(false);
+  if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
+  useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
+}
+
+function step(p: TrackPoint) {
+  const { route, to, progress, arrived, rerouting } = useNav.getState();
+  if (!route || !to || arrived || (p.acc !== null && p.acc > 60)) return;
+  const pr = routeProgress(route, p, progress?.along ?? 0);
+  useNav.setState({ progress: pr });
+  if (haversine(p, to) < 40 || (pr.remaining < 25 && pr.offRoute < 40)) {
+    say(`You have arrived at ${to.name}`);
+    useNav.setState({ arrived: true });
+    void patch('nav', useNav.getState().historyId, { endedAt: Date.now(), arrived: true });
+    return;
+  }
+  strayed = pr.offRoute > Math.max(45, (p.acc ?? 0) * 1.5) ? strayed + 1 : 0;
+  if (strayed >= 4 && !rerouting && Date.now() - lastReroute > 10000) void reroute(p, to);
+  if (pr.next && strayed === 0) {
+    const v = p.speed ?? 10, near = pr.toNext < Math.max(40, v * 5), far = pr.toNext < Math.max(300, v * 25);
+    const key = `${Math.round(pr.next.at)}:${near ? 'now' : far ? 'soon' : ''}`;
+    if ((near || far) && key !== spoken) { spoken = key; say(near ? pr.next.text : `In ${formatDistance(pr.toNext, settings().units).replace('km', 'kilometres').replace(/ m$/, ' metres')}, ${pr.next.text}`); }
+  }
+}
+
+async function reroute(p: TrackPoint, to: Dest) {
+  lastReroute = Date.now(); useNav.setState({ rerouting: true });
+  try {
+    const { via, route } = useNav.getState();
+    const left = via.filter((v) => haversine(v, p) > 300 && (!route || routeProgress(route, v).along > (useNav.getState().progress?.along ?? 0)));
+    const [r] = await getRoutes([p, ...left, to], false);
+    if (useNav.getState().route) { strayed = 0; spoken = ''; useNav.setState({ route: r, via: left, progress: null }); say('New route.'); step(useLoc.getState().fix ?? p); }
+  } catch { toast('You left the route and a new one could not be loaded. Still showing the old route.', 'error'); } finally { useNav.setState({ rerouting: false }); }
+}
