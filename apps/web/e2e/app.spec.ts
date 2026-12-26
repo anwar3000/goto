@@ -20,7 +20,7 @@ test.beforeEach(async ({ page }) => {
 });
 async function addHere(p: Page, name: string, lat: number, lon: number, folder?: string) {
   await p.context().setGeolocation({ latitude: lat, longitude: lon, accuracy: 5 }); await p.waitForTimeout(150);
-  await p.getByRole('button', { name: 'Add place' }).click();
+  await p.getByRole('button', { name: 'Add place' }).click(); const mine = p.getByRole('button', { name: 'My live location' }); if (await mine.isVisible()) await mine.click();
   const card = p.getByRole('region', { name: 'Place saved' });
   await card.getByRole('button', { name: 'Rename' }).click(); await p.getByLabel('Name', { exact: true }).fill(name); await p.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
   await expect(card).toContainText(`Saved: ${name}`);
@@ -354,8 +354,33 @@ test('shortcuts under the search box', async ({ page }) => {
   // the area is the user's choice
   await page.getByRole('button', { name: 'Clear results' }).click(); await page.getByRole('button', { name: 'Find nearby' }).click(); await page.getByRole('button', { name: 'Change', exact: true }).click(); const area = page.getByLabel('Look for places'); await expect(area).toBeInViewport(); await page.waitForTimeout(200); await shot(page, 'area'); await area.selectOption({ label: 'Within 200 km of me' });
   expect((await recs(page, 'settings'))[0].searchKm).toBe(200); await tab(page, 'Map').click(); const boxes: number[] = []; page.on('request', (r) => { const m = /private\.coffee/.test(r.url()) && /\[bbox:([\d.]+),[\d.]+,([\d.]+)/.exec(decodeURIComponent(r.postData() ?? '')); if (m) boxes.push(Math.round((+m[2] - +m[1]) * 111.195 / 2)); });
-  await page.getByRole('button', { name: 'Find nearby' }).click(); await expect(page.getByText('Find within 200 km of you')).toBeVisible(); await menu.getByRole('button', { name: 'Masjid', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Masjid' })).toBeVisible(); expect(boxes).toEqual([5, 25, 100, 200]); // from the inside out
+  await page.getByRole('button', { name: 'Find nearby' }).click(); await expect(page.getByText('Find within 200 km of you')).toBeVisible(); await menu.getByRole('button', { name: 'Masjid', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Masjid' })).toBeVisible(); expect(boxes.map((x) => Math.round(x / 5) * 5)).toEqual([10, 200]); // two questions at most
+  expect(down).toBe(1); // told it was busy once, the first server is left alone
   const typed = page.waitForRequest((r) => /photon/.test(r.url()) && r.url().includes('bbox')); await search(page).fill('Temple'); const bb = new URL((await typed).url()).searchParams.get('bbox')!.split(',').map(Number); expect(Math.round((bb[3] - bb[1]) * 111.195 / 2)).toBe(200);
+});
+
+test('a trip planned by itself, driven stop by stop', async ({ page }) => {
+  for (const [n, lat] of [['Far fort', 8.60], ['Middle mall', 8.56], ['Near beach', 8.54], ['Not this one', 8.58]] as const) await addHere(page, n, lat, 76.9366);
+  await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 }); await page.waitForTimeout(400);
+  await tab(page, 'Trips').click(); await page.getByRole('button', { name: 'Plan automatically' }).click(); const d = page.getByRole('dialog', { name: 'Plan automatically' }); await expect(d.getByRole('button', { name: 'Tick a place' })).toBeDisabled();
+  for (const n of ['Far fort', 'Near beach', 'Middle mall']) await d.getByRole('checkbox', { name: new RegExp(n) }).click(); await page.waitForTimeout(200); await shot(page, 'planner');
+  await d.getByRole('checkbox', { name: 'Come back to where I start' }).check(); await d.getByRole('button', { name: 'Plan 3 places' }).click(); await expect(d).toBeHidden(); await expect(page.getByText(/of driving$/)).toBeVisible();
+  let [t] = await recs(page, 'trip'); const names = t.stops.map((x: any) => x.name); expect(names[0]).toBe('My location'); expect(names.at(-1)).toBe('Back to the start'); expect([...names.slice(1, -1)].sort()).toEqual(['Far fort', 'Middle mall', 'Near beach']); expect(t.route.legs).toHaveLength(4);
+  await page.getByRole('button', { name: 'Back to trips' }).click(); await page.getByRole('button', { name: 'Plan automatically' }).click(); await d.getByLabel('Search your places').fill('a'); for (const n of ['Far fort', 'Near beach', 'Middle mall']) await d.getByRole('checkbox', { name: new RegExp(n) }).click(); await d.getByRole('button', { name: 'Plan 3 places' }).click(); await expect(page.getByText(/of driving$/)).toBeVisible();
+  t = (await recs(page, 'trip')).sort((a, b) => b.createdAt - a.createdAt)[0]; expect(t.stops.map((x: any) => x.name)).toEqual(['My location', 'Near beach', 'Middle mall', 'Far fort']); await expect(page.getByRole('listitem').filter({ hasText: 'Near beach' })).toContainText(/^1Near beach1\.\d km$/); await page.waitForTimeout(700); await shot(page, 'planned');
+  await expand(page); await page.getByRole('button', { name: 'Drive this trip' }).click(); await page.getByRole('button', { name: 'Start navigation' }).click(); const bar = page.getByRole('region', { name: 'Navigation' }); await expect(bar).toBeVisible();
+  if (!isFold()) await expect(page.getByRole('region', { name: 'Stops' }).getByRole('listitem')).toHaveText([/Near beach/, /Middle mall/, /Far fort/]); else await expect(page.getByText('2 more')).toBeVisible(); await page.waitForTimeout(600); await shot(page, 'stops');
+  await drive(page, [[8.53, 76.9366], [8.536, 76.9366], [8.5405, 76.9366], [8.545, 76.9366]], 250); if (!isFold()) await expect(page.getByRole('region', { name: 'Stops' }).getByRole('listitem')).toHaveText([/Middle mall/, /Far fort/]); else await expect(page.getByText('1 more')).toBeVisible(); // the first is done
+});
+
+test('add place takes the pin on the map, or the live location', async ({ page }) => {
+  const box = (await page.locator('canvas').boundingBox())!, x = box.x + box.width * 0.5, y = box.y + box.height * 0.42;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up(); const pin = page.getByRole('button', { name: 'Add this pin' }); await expect(pin).toBeVisible(); await page.waitForTimeout(500); await shot(page, 'addpin'); await pin.click();
+  const card = page.getByRole('region', { name: 'Place saved' }); await expect(card).toContainText('pin on the map'); let [p] = await recs(page, 'poi'); expect(p.source).toBe('map'); expect(Math.hypot(p.lat - 8.5241, p.lon - 76.9366)).toBeGreaterThan(0.0001);
+  await card.getByRole('button', { name: 'Move the pin on the map' }).click(); await page.mouse.click(x + 60, y); await expect(page.getByText('Pin moved')).toBeVisible(); expect((await recs(page, 'poi'))[0].lon).toBeGreaterThan(p.lon); await card.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Add place' }).click(); await expect(card).toContainText('live location'); await card.getByRole('button', { name: 'Done' }).click(); p = (await recs(page, 'poi')).find((q) => q.source === 'gps'); expect([p.lat, p.lon]).toEqual([8.5241, 76.9366]);
+  await search(page).fill('10.0889, 77.0595'); await search(page).press('Enter'); await expect(pin).toBeVisible(); await page.getByRole('button', { name: 'Back to results' }).click(); await page.waitForTimeout(800); // looking at another town
+  await page.getByRole('button', { name: 'Add place' }).click(); await expect(page.getByRole('button', { name: 'A spot on the map' })).toBeVisible(); await shot(page, 'addask'); await page.getByRole('button', { name: 'My live location' }).click(); await expect(card).toContainText('live location');
 });
 
 test('a new person makes an account, the owner lets them in, and nobody signs in twice', async ({ page, browser }) => {
@@ -373,9 +398,9 @@ test('a new person makes an account, the owner lets them in, and nobody signs in
 test('live routes', async ({ page }) => {
   test.setTimeout(700000);
   test.skip(!process.env.LIVE || isFold(), 'only on request'); await page.unrouteAll();
-  for (const [km, n] of [[300, 'EV charging'], [100, 'Toilets'], [200, 'Restaurants']] as const) { await tab(page, 'Settings').click(); await page.getByLabel('Look for places').selectOption({ label: `Within ${km} km of me` }); await tab(page, 'Map').click(); await page.getByRole('button', { name: 'Find nearby' }).click(); const t0 = Date.now(); await page.getByRole('search').locator('..').getByRole('button', { name: n, exact: true }).click(); const h = page.getByRole('heading', { name: n, exact: true }); await h.waitFor({ timeout: 100000 }).catch(() => {}); console.log(`live area ${n} ${km} km, ${Math.round((Date.now() - t0) / 1000)} s: ${await h.count() ? (await h.locator('../..').innerText()).split('\n').slice(1, 2).concat((await h.locator('../..').innerText()).split('\n').slice(-2)) : 'none'}`); if (await h.count()) await page.getByRole('button', { name: 'Clear results' }).click(); await page.waitForTimeout(3000); }
+  for (const [km, n] of [[300, 'EV charging']] as const) { await tab(page, 'Settings').click(); await page.getByLabel('Look for places').selectOption({ label: `Within ${km} km of me` }); await tab(page, 'Map').click(); await page.getByRole('button', { name: 'Find nearby' }).click(); const t0 = Date.now(); await page.getByRole('search').locator('..').getByRole('button', { name: n, exact: true }).click(); const h = page.getByRole('heading', { name: n, exact: true }); await h.waitFor({ timeout: 100000 }).catch(() => {}); console.log(`live area ${n} ${km} km, ${Math.round((Date.now() - t0) / 1000)} s: ${await h.count() ? (await h.locator('../..').innerText()).split('\n').slice(1, 2).concat((await h.locator('../..').innerText()).split('\n').slice(-2)) : 'none'}`); if (await h.count()) await page.getByRole('button', { name: 'Clear results' }).click(); await page.waitForTimeout(3000); }
   await tab(page, 'Settings').click(); await page.getByLabel('Look for places').selectOption({ label: 'In the part of the map I see' }); await tab(page, 'Map').click();
-  for (const n of ['EV charging', 'Restaurants', 'Toilets', 'Hotels', 'Tourist places', 'Points of interest', 'Masjid', 'Petrol', 'ATMs']) {
+  for (const n of ['Masjid']) {
     await page.getByRole('button', { name: 'Find nearby' }).click(); await page.getByRole('search').locator('..').getByRole('button', { name: n, exact: true }).click();
     const h = page.getByRole('heading', { name: n, exact: true }); await h.waitFor({ timeout: 45000 }).catch(() => {}); console.log(`live nearby ${n}: ${await h.count() ? (await h.locator('../..').innerText()).split('\n').slice(1, 7).join(' | ') : await page.getByRole('status').allInnerTexts()}`);
     if (await h.count()) await page.getByRole('button', { name: 'Clear results' }).click(); await page.waitForTimeout(1500);

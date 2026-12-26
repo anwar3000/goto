@@ -27,7 +27,8 @@ jobs:
         env: { GIT_SHA: '${{ github.sha }}' }
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - name: What the real routing service answers (for information)
+      - name: What the real services answer (for information)
+        if: github.event_name == 'workflow_dispatch' # by hand only: they are free and shared
         run: npx playwright test -g "live routes" --project unfolded --timeout 700000 --retries 0 --output live-results || true
         working-directory: apps/web
         env: { LIVE: '1' }

@@ -3,7 +3,7 @@ import { ArrowUp, Navigation, Plus, Search as SearchIcon, X } from 'lucide-react
 import { formatDistance, haversine, nearbyPlaces, placesAlong, type LatLon, type Nearby, type Poi } from '@goto/shared';
 import { useData, useSettings } from '../store/data.ts';
 import { report, ui, useUi } from '../store/ui.ts';
-import { changeDrive, useNav } from '../store/nav.ts';
+import { changeDrive, useNav, viasAhead } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { isVisible, lookOf, matches } from '../lib/pois.ts';
 import { useMapSearch } from '../lib/usesearch.ts';
@@ -13,7 +13,7 @@ import { WebPhotos } from './WebPhotos.tsx';
 
 interface Item extends LatLon { id: string; name: string; icon: string; color: string; poiId?: string; commons?: string; address?: string }
 const anywhere = { ahead: Infinity, around: Infinity, max: 30 };
-const REACH = 12000, REFRESH = 5000;
+const REACH = 25000, REFRESH = 15000;
 
 /** Saved places, or one kind of public place, along the road ahead. Shared by the drawer and the folded strip. */
 function useNearby() {
@@ -66,6 +66,16 @@ function Choice({ n }: { n: Nearby<Item> }) {
 }
 const where = (n: Nearby<Item>) => (!n.ahead ? 'around you' : n.off > 250 ? 'ahead, off route' : 'ahead');
 
+/** The stops of a trip, in the order they are driven. */
+function StopsAhead({ strip }: { strip?: boolean }) {
+  const route = useNav((s) => s.route), via = useNav((s) => s.via), to = useNav((s) => s.to), along = useNav((s) => s.progress?.along ?? 0), left = useNav((s) => s.progress?.remaining), { units } = useSettings();
+  const ahead = useMemo(() => (route && via.length ? viasAhead(route, via, -100) : []), [route, via]).filter((v) => v.at > along + 30);
+  if (!route || !to || !ahead.length) return null;
+  const all = [...ahead.map((v) => ({ n: v.n, name: v.name, d: v.at - along })), { n: via.length + 1, name: to.name, d: left ?? route.cum[route.cum.length - 1] }];
+  if (strip) return <p className="flex min-h-11 items-center gap-2 rounded-xl bg-panel px-3 shadow-md"><span className="num flex size-6 shrink-0 items-center justify-center rounded-full bg-ink pt-0.5 text-xs font-bold text-panel">{all[0].n}</span><span className="min-w-0 flex-1 truncate font-bold">{all[0].name}</span><b className="num">{formatDistance(all[0].d, units)}</b><span className="num text-sm text-muted">{all.length - 1} more</span></p>;
+  return <section aria-label="Stops" className="border-b border-line px-3 pt-2 pb-2"><h3 className="mb-1 text-sm">Your stops</h3><ol>{all.map((s, i) => <li key={s.n} className={`flex min-h-10 items-center gap-2 ${i ? 'text-muted' : 'text-lg font-bold'}`}><span className="num flex size-6 shrink-0 items-center justify-center rounded-full bg-ink pt-0.5 text-xs font-bold text-panel">{s.n}</span><span className="min-w-0 flex-1 truncate">{s.name}</span><span className="num shrink-0">{formatDistance(s.d, units)}</span></li>)}</ol></section>;
+}
+
 export function NearbyPanel() {
   const { kind, setKind, q, setQ, searching, state, list } = useNearby(), sel = useUi((s) => s.navSel), { units } = useSettings(), to = useNav((s) => s.to);
   useEffect(() => { if (sel) document.getElementById(`near-${sel}`)?.scrollIntoView({ block: 'nearest' }); }, [sel]);
@@ -84,13 +94,13 @@ export function NearbyPanel() {
   };
   const ahead = list.filter((n) => n.ahead), around = list.filter((n) => !n.ahead);
   return (
-    <section aria-label="Nearby places" className="pb-4">
+    <><StopsAhead /><section aria-label="Nearby places" className="pb-4">
       <div className="sticky top-0 z-10 border-b border-line bg-panel px-3 pt-1 pb-2"><p className="truncate text-xs text-muted">Going to {to?.name}</p><SearchField q={q} set={setQ} />{!searching && <KindSelect kind={kind} set={setKind} className="field mt-1.5 !px-2 font-bold" />}</div>
       {state && <p className="px-3 py-3 text-sm text-muted">{state}</p>}
       {ahead.length > 0 && <><h3 className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-sm"><ArrowUp size={15} strokeWidth={3} />Coming up</h3><ul>{ahead.map(Row)}</ul></>}
       {around.length > 0 && <><h3 className="px-3 pt-3 pb-1 text-sm">{searching ? 'Elsewhere' : 'Around you'}</h3><ul>{around.map(Row)}</ul></>}
       {!list.length && !state && !searching && <p className="px-3 py-4 text-sm text-muted">{kind === 'saved' ? 'None of your places are near this route. Choose another kind above, such as petrol or EV chargers.' : 'Nothing of this kind nearby.'}</p>}
-    </section>
+    </section></>
   );
 }
 
@@ -98,7 +108,7 @@ export function NearbyPanel() {
 export function NearbyStrip() {
   const { kind, setKind, q, setQ, state, list } = useNearby(), typing = useUi((s) => s.navSearch), sel = useUi((s) => s.navSel), { units } = useSettings(), cur = list.find((n) => n.place.id === sel);
   return (
-    <section aria-label="Nearby places" className="mb-3 space-y-2">
+    <section aria-label="Nearby places" className="mb-3 space-y-2"><StopsAhead strip />
       {cur && <div className="rounded-2xl bg-panel p-3 shadow-[0_2px_12px_rgb(0_0_0/.35)]"><div className="mb-2 flex items-center gap-2.5"><Badge icon={cur.place.icon} color={cur.place.color} /><span className="min-w-0 flex-1"><span className="line-clamp-2 leading-tight font-bold">{cur.place.name}</span><span className="num text-sm text-muted">{formatDistance(cur.distance, units)} {where(cur)}</span></span><button className="icon-btn" aria-label="Close" onClick={() => ui({ navSel: null })}><X size={20} /></button></div><div className="space-y-2"><Choice n={cur} /><WebPhotos key={cur.place.id} of={cur.place} ask /></div></div>}
       {typing && <div className="flex items-end rounded-xl bg-panel px-2 pt-1 pb-2 shadow-md"><div className="flex-1"><SearchField q={q} set={setQ} focus /></div><button className="icon-btn" aria-label="Close search" onClick={() => { setQ(''); ui({ navSearch: false }); }}><X size={20} /></button></div>}
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]"><KindSelect kind={kind} set={setKind} className="chip !min-h-12 !rounded-xl shadow-md" />

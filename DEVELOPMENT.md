@@ -1,6 +1,6 @@
 # Development status
 
-Version 0.2.0. "Tested" says what actually ran. Nothing here is a placeholder.
+Version 0.3.0. "Tested" says what actually ran. Nothing here is a placeholder.
 
 ## Done
 
@@ -17,6 +17,8 @@ Version 0.2.0. "Tested" says what actually ran. Nothing here is a placeholder.
 | While driving: saved or public places coming up, with live distance; switch to one or add it as a stop | Unit tests, browser with simulated drive and fake services |
 | Search in the side panel, also while driving; free photos of places with credit | Browser with fake services; the photo service answered for Thiruvananthapuram |
 | Where to search: the map in view, or 25 to 300 km around you | Browser; the real services' answers are printed by CI |
+| Trips planned by themselves: tick places, best order, round trip, stops shown while driving | Browser |
+| Add place: the pin on the map, or the live location | Browser |
 | Accounts people make themselves, approved by the owner; staying signed in | Server and browser tests |
 | One touch on Drive me sets off; other ways show when asked for; shortcuts for 17 kinds of place | Browser with stand-in services. |
 | Going back the same way along a recorded journey, also without a connection | Unit tests and browser. Turns come from the shape of the recording; one-way roads are not known. **Not yet driven** |

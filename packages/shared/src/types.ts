@@ -47,7 +47,7 @@ export interface Trip {
   notes?: string;
   stops: TripStop[];
   /** Cached result of the last route calculation; cleared when stops change. */
-  route?: { distance: number; duration: number; polyline: string; provider: string };
+  route?: { distance: number; duration: number; polyline: string; provider: string; /** metres from each stop to the next */ legs?: number[] };
   createdAt: number;
 }
 

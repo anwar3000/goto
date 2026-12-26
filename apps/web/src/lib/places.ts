@@ -1,5 +1,6 @@
 import { haversine, parseLocation, positionInPage, type LatLon, type ParsedLocation, type Stop } from '@goto/shared';
 import { getAccount, api } from './api.ts';
+import { overpass } from './overpass.ts';
 import { isNative, native } from './native.ts';
 import { settings, update, useData } from '../store/data.ts';
 import type { Found } from '../store/ui.ts';
@@ -79,27 +80,29 @@ const ONE: Record<string, string> = { ev: 'EV charger', landmark: 'Point of inte
 export async function discover(kind: (typeof KINDS)[number], b: [number, number, number, number], centre: LatLon, wide = false): Promise<Found[]> {
   const diag = haversine({ lat: b[1], lon: b[0] }, { lat: b[3], lon: b[2] });
   if (!wide && diag > (kind.id === 'airport' ? 2_000_000 : 400_000)) throw new Error('Zoom in to a region or city, then search this area.');
-  const ask = (url: string, ms: number) => getJson(url, { method: 'POST', signal: AbortSignal.timeout(ms), body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q.replace(/;?$/, ';')}out center 3000;` }) }, 'The places service');
-  // The free main server is often overloaded, so a second public one is asked when it does not answer.
-  const j = settings().endpoints?.overpass ? await ask(base('overpass'), 25000) : await ask(base('overpass'), 9000).catch((e) => ask('https://overpass.private.coffee/api/interpreter', 25000).catch(() => { throw e; }));
+  const servers = settings().endpoints?.overpass ? [base('overpass')] : [base('overpass'), 'https://overpass.private.coffee/api/interpreter'];
+  // Rounded a little outwards, so that a small move of the map finds the answer already here.
+  const [w, so, e2, n] = [Math.floor(b[0] * 100) / 100, Math.floor(b[1] * 100) / 100, Math.ceil(b[2] * 100) / 100, Math.ceil(b[3] * 100) / 100].map((x) => +x.toFixed(2));
+  const j = await overpass(servers, `[out:json][timeout:25][bbox:${so},${w},${n},${e2}];${kind.q.replace(/;?$/, ';')}out center 3000;`);
   return j.elements.map((e: any): Found => {
     const t = e.tags ?? {}, street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
     return { id: `${e.type}${e.id}`, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: t['name:en'] ?? t.name ?? t.operator ?? t.brand ?? ONE[kind.id] ?? kind.label.replace(/s$/, ''), kind: kind.id, address: [street, t['addr:city']].filter(Boolean).join(', ') || undefined, city: t['addr:city'], website: t.website ?? t['contact:website'], phone: t.phone ?? t['contact:phone'], commons: t.wikimedia_commons };
   }).filter((f: Found) => Number.isFinite(f.lat)).sort((x: Found, y: Found) => haversine(centre, x) - haversine(centre, y)).slice(0, 100); // the service cannot sort, so all come and the nearest stay
 }
 
+const SPARSE = new Set(['ev', 'airport', 'camp', 'sight']);
 type Box = [number, number, number, number];
 const boxAround = (c: LatLon, km: number): Box => { const dy = km / 111.195, dx = dy / Math.cos(c.lat * Math.PI / 180); return [c.lon - dx, c.lat - dy, c.lon + dx, c.lat + dy]; };
 export const areaText = () => (settings().searchKm ? `within ${settings().searchKm} km of you` : 'in the part of the map you see');
 /**
- * A kind of place where the user chose to look. Wide circles are searched from the inside out and only as far as needed:
- * the nearest hundred are kept, so once a small circle holds that many a larger one has nothing to add.
+ * A kind of place where the user chose to look. The nearest hundred are kept, so for common kinds a
+ * small circle is tried first: when it holds that many, a larger one has nothing to add.
  */
 export async function discoverArea(kind: (typeof KINDS)[number], view: Box, centre: LatLon, me: LatLon | null): Promise<{ found: Found[]; widened: boolean }> {
   const km = settings().searchKm ?? 0;
   if (km) {
     const c = me ?? centre; let found: Found[] = [];
-    for (const r of [5, 25, 100, km].filter((x, i, l) => x <= km && l.indexOf(x) === i)) {
+    for (const r of SPARSE.has(kind.id) || km <= 25 ? [km] : [10, km]) { // two questions at most: the servers are shared
       try { found = (await discover(kind, boxAround(c, r), c, true)).filter((f) => haversine(c, f) <= r * 1000); } catch (e) { if (!found.length) throw e; break; } // what the smaller circle gave is still good
       if (found.length >= 75) break;
     }

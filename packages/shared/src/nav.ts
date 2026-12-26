@@ -86,6 +86,12 @@ export function routeProgress(route: Route, pos: LatLon, lastAlong = 0): Progres
   };
 }
 
+/** Where along a route each stop lies. The service marks them itself, which stays right when a road is used twice. */
+export function viaMarks(route: Route, vias: LatLon[]): number[] {
+  const w = route.steps.filter((s) => s.type === 'waypoint').map((s) => s.at);
+  return w.length === vias.length ? w : vias.map((v) => routeProgress(route, v).along);
+}
+
 export interface RoutePlace { along: number; off: number }
 /**
  * Where each place lies along a route: metres from its start, and how far off the road. Done once per route,
