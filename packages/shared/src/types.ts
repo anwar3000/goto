@@ -128,6 +128,8 @@ export interface Settings {
   keys?: { google?: string; graphhopper?: string };
   /** Look up street addresses for stops (sends each stop's coordinates to the address service). */
   lookupAddresses: boolean;
+  /** Show Google's photos of places. Off until the user turns it on, because Google may charge for them. */
+  googlePhotos?: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = { id: 'settings', units: 'km', stopMinutes: 5, splitMinutes: 30, voice: true, lookupAddresses: true, routingProvider: 'osrm' };
 

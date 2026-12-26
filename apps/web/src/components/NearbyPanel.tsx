@@ -12,6 +12,7 @@ import { Badge, ICONS } from './Icons.tsx';
 import { WebPhotos } from './WebPhotos.tsx';
 
 interface Item extends LatLon { id: string; name: string; icon: string; color: string; poiId?: string; commons?: string; address?: string }
+const anywhere = { ahead: Infinity, around: Infinity, max: 30 };
 const REACH = 12000, REFRESH = 5000;
 
 /** Saved places, or one kind of public place, along the road ahead. Shared by the drawer and the folded strip. */
@@ -19,7 +20,7 @@ function useNearby() {
   const [q, setQ] = useState(''), searching = q.trim().length > 0, hit = useMapSearch(q, searching, () => useLoc.getState().fix);
   const [kind, setKind] = useState('saved'), [state, setState] = useState(''), asked = useRef<{ kind: string; at: LatLon } | null>(null);
   const route = useNav((s) => s.route), to = useNav((s) => s.to), via = useNav((s) => s.via), along = useNav((s) => s.progress?.along ?? 0), fix = useLoc((s) => s.fix);
-  const poi = useData((s) => s.poi), cats = useData((s) => s.category), found = useUi((s) => s.found);
+  const poi = useData((s) => s.poi), cats = useData((s) => s.category), found = useUi((s) => s.found), shared = useUi((s) => s.shared);
   const moved = !!fix && (!asked.current || asked.current.kind !== kind || haversine(asked.current.at, fix) > REFRESH);
 
   // What was found shows as pins on the map as well.
@@ -40,13 +41,16 @@ function useNearby() {
     const skip = (p: LatLon) => [to, ...via].some((d) => d && haversine(d, p) < 40);
     const mine = (keep: (p: Poi) => boolean) => Object.values(poi).filter((p) => keep(p) && !skip(p)).map((p): Item => ({ id: p.id, lat: p.lat, lon: p.lon, name: p.shortName || p.name, poiId: p.id, ...lookOf(p, cats) }));
     if (searching) return [...mine((p) => matches(p, q)), ...found.filter((f) => !skip(f)).map((f): Item => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, address: f.address, icon: f.kind && ICONS[f.kind] ? f.kind : 'pin', color: '#1D5FA8' }))];
-    if (kind === 'saved') return mine((p) => isVisible(p, cats));
-    return found.filter((f) => !skip(f)).map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, commons: f.commons, icon: ICONS[kind] ? kind : 'pin', color: '#1D5FA8' }));
-  }, [kind, poi, cats, found, to, via, q, searching]);
+    const extra: Item[] = shared && !skip(shared) ? [{ id: shared.id, lat: shared.lat, lon: shared.lon, name: shared.name, icon: 'pin', color: '#1D5FA8' }] : [];
+    if (kind === 'saved') return [...extra, ...mine((p) => isVisible(p, cats))];
+    return [...extra, ...found.filter((f) => !skip(f)).map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, commons: f.commons, icon: ICONS[kind] ? kind : 'pin', color: '#1D5FA8' }))];
+  }, [kind, poi, cats, found, shared, to, via, q, searching]);
+  // A shared place shows however far away it is.
+  const far = shared && !searching ? items.filter((i) => i.id === shared.id) : [];
   const on = useMemo(() => (route ? placesAlong(route, items) : {}), [route, items]);
   const note = !searching ? state : hit.state === 'busy' ? 'Searching' : hit.state === 'error' ? hit.error : hit.state === 'none' && !items.length ? 'Nothing found. Check the spelling, or paste a map link.' : '';
   // A search may be for anywhere, so distance does not hide a result.
-  return { kind, setKind, q, setQ, searching, state: note, list: fix ? nearbyPlaces(items, on, along, fix, searching ? { ahead: Infinity, around: Infinity, max: 30 } : undefined) : [] };
+  return { kind, setKind, q, setQ, searching, state: note, list: fix ? [...nearbyPlaces(far, on, along, fix, anywhere), ...nearbyPlaces(items.filter((i) => !far.includes(i)), on, along, fix, searching ? anywhere : undefined)] : [] };
 }
 
 const SearchField = ({ q, set, focus }: { q: string; set: (q: string) => void; focus?: boolean }) => (

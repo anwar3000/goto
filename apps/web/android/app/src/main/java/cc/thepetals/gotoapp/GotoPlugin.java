@@ -188,7 +188,10 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
             Intent i = new Intent(Intent.ACTION_VIEW, u);
             // GoTo opens geo: links as well, so ask which app instead of opening itself.
             if ("geo".equals(u.getScheme())) { i = Intent.createChooser(i, "Navigate with"); i.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[] { new android.content.ComponentName(getContext(), MainActivity.class) }); }
-            getActivity().startActivity(i); ok = true;
+            // GoTo may be set to open map links too, so hand Google's to Google Maps by name.
+            String host = String.valueOf(u.getHost());
+            if (host.endsWith("google.com") && String.valueOf(u.getPath()).startsWith("/maps")) try { getActivity().startActivity(new Intent(i).setPackage("com.google.android.apps.maps")); ok = true; } catch (ActivityNotFoundException e) { i = Intent.createChooser(i, null); i.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[] { new android.content.ComponentName(getContext(), MainActivity.class) }); }
+            if (!ok) { getActivity().startActivity(i); ok = true; }
         } catch (ActivityNotFoundException e) { /* reported to the caller */ }
         o.put("opened", ok); c.resolve(o);
     }
@@ -206,6 +209,7 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
     private void take(Intent i) {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         if (Intent.ACTION_SEND.equals(i.getAction())) { String s = i.getStringExtra(Intent.EXTRA_SUBJECT), t = i.getStringExtra(Intent.EXTRA_TEXT); shared = t == null ? null : s == null || t.contains(s) ? t : s + "\n" + t; }
+        else if (Intent.ACTION_PROCESS_TEXT.equals(i.getAction())) { CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT); shared = t == null ? null : t.toString(); }
         else if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) shared = i.getDataString();
     }
     @Override protected void handleOnNewIntent(Intent i) { super.handleOnNewIntent(i); take(i); if (shared != null) notifyListeners("shared", new JSObject()); }

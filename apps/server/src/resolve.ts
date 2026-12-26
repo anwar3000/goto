@@ -1,4 +1,4 @@
-import { parseLocation, SHORT_LINK_HOSTS } from '@goto/shared';
+import { parseLocation, positionInPage, SHORT_LINK_HOSTS } from '@goto/shared';
 import type { ParsedLocation } from '@goto/shared';
 
 const FINAL = /(^|\.)(google\.(com|[a-z]{2}|com?\.[a-z]{2})|maps\.apple\.com|openstreetmap\.org)$/;
@@ -30,10 +30,9 @@ export async function resolveLink(raw: string, get: typeof fetch = fetch): Promi
       url = n; continue;
     }
     const body = await readSome(res, 1_500_000);
-    const pin = /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(body);
-    const centre = pin ?? /[?&;]center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i.exec(body);
+    const at = positionInPage(body);
     name = /<meta[^>]+property="og:title"[^>]+content="([^"]{1,120})"/.exec(body)?.[1]?.split(' · ')[0];
-    if (centre) return { kind: 'coords', lat: +centre[1], lon: +centre[2], name: query ?? name, approximate: !pin };
+    if (at) return { kind: 'coords', lat: at.lat, lon: at.lon, name: query ?? name, approximate: !at.exact };
     break;
   }
   return query ? { kind: 'query', query } : { kind: 'none' };

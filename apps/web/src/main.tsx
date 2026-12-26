@@ -20,6 +20,7 @@ try {
   void startLocation().catch(report);
   await initRecorder(); await initSync(); queueLookups();
   window.addEventListener('online', queueLookups);
+  if (!isNative && location.hostname === 'localhost') (window as unknown as { __share: typeof takeLocation }).__share = takeLocation; // for the tests
   if (isNative) {
     const shared = async () => { const { text } = await native.takeShared(); if (text) await takeLocation(text).catch(report); };
     await native.addListener('shared', () => void shared()); await shared();

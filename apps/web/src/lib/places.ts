@@ -1,4 +1,4 @@
-import { haversine, parseLocation, type LatLon, type ParsedLocation, type Stop } from '@goto/shared';
+import { haversine, parseLocation, positionInPage, type LatLon, type ParsedLocation, type Stop } from '@goto/shared';
 import { getAccount, api } from './api.ts';
 import { isNative, native } from './native.ts';
 import { settings, update, useData } from '../store/data.ts';
@@ -76,12 +76,19 @@ export async function understand(text: string): Promise<ParsedLocation & { appro
     const r = await native.resolveRedirect({ url: p.url }).catch(() => null);
     const q = r && parseLocation(r.url);
     if (q?.kind === 'coords') return keep(q);
-    const m = r && (/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(r.body) ?? /center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i.exec(r.body));
-    if (m) return keep({ kind: 'coords', lat: +m[1], lon: +m[2], name: q?.kind === 'query' ? q.query : undefined, approximate: !m[0].startsWith('!3d') });
+    const at = r && positionInPage(r.body);
+    if (at) return keep({ kind: 'coords', lat: at.lat, lon: at.lon, name: q?.kind === 'query' ? q.query : undefined, approximate: !at.exact });
     if (q?.kind === 'query') return q;
   }
   if (!getAccount()) throw new Error('Short map links are opened by your GoTo server. Sign in first, or pick the spot on the map.');
   return keep(await api<ParsedLocation & { approximate?: boolean }>('/api/resolve', { url: p.url }));
+}
+
+/** Looks for a full "name, street, town" line, then for shorter forms of it, since a free map rarely knows every shop. */
+export async function geocodeLoose(q: string, near?: LatLon | null): Promise<{ found: Found[]; exact: boolean }> {
+  const parts = q.split(',').map((x) => x.replace(/\b\d{6}\b/g, '').trim()).filter(Boolean), tries = [...new Set([q, parts.slice(0, 2).join(', '), [parts[0], parts.at(-2)].filter(Boolean).join(', '), parts[0], parts.slice(1).join(', '), parts.slice(-3).join(', ')])].filter((x) => x.length > 2);
+  for (const [i, t] of tries.entries()) { const found = await geocode(t, near); if (found.length) return { found, exact: i === 0 }; }
+  return { found: [], exact: false };
 }
 
 // ---- addresses for stops, filled in quietly when there is a connection ----

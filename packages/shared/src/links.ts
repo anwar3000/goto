@@ -99,15 +99,27 @@ export function parseLocation(input: string): ParsedLocation {
   const c = pair(text) ?? dms(text);
   if (c) return { kind: 'coords', ...c };
   if (/^geo:/i.test(text)) return parseUrl(text);
-  const url = /(?:https?:\/\/|geo:)[^\s<>"]+/i.exec(text);
-  if (url) {
-    const r = parseUrl(url[0].replace(/[).,]+$/, ''));
-    // Apps share "Place name\nhttps://…": keep the name.
-    const before = text.slice(0, url.index).split('\n').map((s) => s.trim()).filter(Boolean)[0];
+  // People share "Place name\nhttps://…", and messages may hold several links: take the first that means a place.
+  const urls = [...text.matchAll(/(?:https?:\/\/|geo:)[^\s<>"]+/gi)];
+  const before = urls[0] && text.slice(0, urls[0].index).split('\n').map((l) => l.trim()).filter(Boolean)[0];
+  for (const u of urls) {
+    const r = parseUrl(u[0].replace(/[).,]+$/, ''));
+    if (r.kind === 'none') continue;
     if (before && (r.kind === 'coords' || r.kind === 'short') && !r.name) return { ...r, name: before.slice(0, 120) };
     return r;
   }
+  const inside = /(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/.exec(text);
+  if (inside && validCoords(+inside[1], +inside[2])) return { kind: 'coords', lat: +inside[1], lon: +inside[2] };
+  if (urls.length) return { kind: 'none' };
   return { kind: 'query', query: text.replace(/\s*\n\s*/g, ', ').slice(0, 300) };
+}
+
+/** Finds the position inside a Google Maps page, for links whose address holds only a name. */
+export function positionInPage(html: string): (LatLon & { exact: boolean }) | null {
+  const of = (m: RegExpExecArray | null, lat: number, lon: number, exact: boolean) => (m && validCoords(+m[lat], +m[lon]) ? { lat: +m[lat], lon: +m[lon], exact } : null);
+  return of(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/.exec(html), 1, 2, true)
+    ?? of(/[?&;]center=(-?\d{1,2}\.\d+)(?:%2C|,)(-?\d{1,3}\.\d+)/i.exec(html), 1, 2, false)
+    ?? of(/APP_INITIALIZATION_STATE=\[\[\[-?[\d.]+,(-?\d{1,3}\.\d+),(-?\d{1,2}\.\d+)\]/.exec(html), 2, 1, false);
 }
 
 export const googleMapsLink = (p: LatLon) => `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;

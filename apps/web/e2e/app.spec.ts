@@ -65,10 +65,23 @@ test('duplicates are offered a merge', async ({ page }) => {
 
 test('coordinates and map links become places', async ({ page }) => {
   const paste = async (t: string) => { await search(page).fill(t); await search(page).press('Enter'); };
-  await paste('10.0889, 77.0595'); await expect(page.getByRole('region', { name: 'Place saved' })).toContainText('10.088900, 77.059500'); await page.getByRole('button', { name: 'Done' }).click();
-  await paste('https://www.google.com/maps/place/Burj+Khalifa/@25.19,55.27,17z/data=!3d25.197197!4d55.274376'); await expect(page.getByRole('region', { name: 'Place saved' })).toContainText('Burj Khalifa'); await page.getByRole('button', { name: 'Done' }).click();
+  const store = async (name: string) => { await expect(page.getByRole('heading', { name })).toBeVisible(); await page.getByRole('button', { name: 'Save place' }).click(); await page.getByRole('dialog').getByRole('button', { name: /No folder/ }).click(); await expect(page.getByText(/^Saved /).first()).toBeVisible(); await page.getByRole('button', { name: 'Back', exact: true }).click(); };
+  await paste('10.0889, 77.0595'); await store('MG Road, Thiruvananthapuram');
+  await paste('https://www.google.com/maps/place/Burj+Khalifa/@25.19,55.27,17z/data=!3d25.197197!4d55.274376'); await store('Burj Khalifa');
   await paste('https://maps.app.goo.gl/x'); await expect(page.getByText(/Sign in first/)).toBeVisible();
   expect((await recs(page, 'poi')).map((p) => p.lat).sort()).toEqual([10.0889, 25.197197]);
+});
+
+test('sharing into GoTo, also while driving, and Google photos on request', async ({ page }) => {
+  await page.goto('/?' + new URLSearchParams({ title: 'Temple view | Travel blog', url: 'https://www.example.com/temple' })); await expect(page.getByRole('heading', { name: 'Temple view' })).toBeVisible(); // a web page about a place
+  await page.goto('/?' + new URLSearchParams({ text: 'Shared Beach\nhttps://maps.google.com/?q=8.5300,76.9400' })); await expect(page.getByRole('heading', { name: 'Shared Beach' })).toBeVisible(); await expect(page.getByRole('button', { name: 'GoTo', exact: true })).toBeVisible(); await page.waitForTimeout(500); await shot(page, 'shared');
+  await expect(page.getByRole('region', { name: 'Photos from the web' })).toContainText('close by');
+  await tab(page, 'Settings').click(); await page.getByRole('switch', { name: /Google photos/ }).click(); await expect(page.getByText('Add your Google Maps key first.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Google Maps key' }).fill('k'); await page.getByRole('button', { name: 'Save Google Maps key' }).click(); await page.getByRole('switch', { name: /Google photos/ }).click(); await tab(page, 'Map').click();
+  await page.goto('/?' + new URLSearchParams({ text: 'Shared Beach\nhttps://maps.google.com/?q=8.5300,76.9400' })); const ph = page.getByRole('region', { name: 'Photos from the web' }); await expect(ph.getByRole('button', { name: 'Photo 1 of 3' })).toBeVisible(); await ph.getByRole('button', { name: 'Photo 1 of 3' }).click(); await expect(page.getByRole('dialog')).toContainText('Photo: Asha, Google Maps'); await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'GoTo', exact: true }).click(); await page.getByRole('button', { name: 'Start navigation' }).click();
+  await page.evaluate(() => (window as any).__share('Lunch place\nhttps://maps.google.com/?q=9.9000,76.3000')); // 150 km away
+  const near = page.getByRole('region', { name: 'Nearby places' }); await expect(near).toContainText('Lunch place'); await near.getByRole('button', { name: 'Go here' }).click(); await expect(page.getByText('Now going to Lunch place')).toBeVisible();
 });
 
 test('folders, sorting, drag and drop, and confirmed deletes', async ({ page }) => {
@@ -256,7 +269,7 @@ test('places coming up while driving, and switching to one', async ({ page }) =>
 test('search in the left panel, with photos', async ({ page }) => {
   await tab(page, 'Places').click(); await page.getByRole('searchbox', { name: 'Search my places and the map' }).fill('Temple');
   const map = page.getByRole('region', { name: 'On the map' }); await map.getByRole('button', { name: /Attukal Temple/ }).click();
-  const photos = page.getByRole('region', { name: 'Photos from the web' }); await expect(photos.getByRole('button', { name: 'Photo 1 of 2' })).toBeVisible(); await expect(photos).toContainText('Taken within 250 m'); await page.waitForTimeout(500); await expand(page); await shot(page, 'photos');
+  const photos = page.getByRole('region', { name: 'Photos from the web' }); await expect(photos.getByRole('button', { name: 'Photo 1 of 2' })).toBeVisible(); await expect(photos).toContainText('Taken close by'); await page.waitForTimeout(500); await expand(page); await shot(page, 'photos');
   await photos.getByRole('button', { name: 'Photo 1 of 2' }).click(); const d = page.getByRole('dialog'); await expect(d).toContainText('Photo: Ebin Sam, CC BY 2.0'); await d.getByRole('button', { name: 'Next photo' }).click(); await page.waitForTimeout(200); await shot(page, 'photo'); await d.getByRole('button', { name: 'Close' }).click();
   expect(await page.evaluate(() => (window as any).__bad)).toBeUndefined(); // text from the web never runs as code
   await page.getByRole('button', { name: 'Back to results' }).click(); await expect(page.getByRole('button', { name: /Temple Junction/ })).toBeVisible(); // the other results are still there

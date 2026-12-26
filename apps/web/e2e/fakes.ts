@@ -9,6 +9,12 @@ export async function fakes(page: Page, o: { down?: boolean } = {}) {
       if (u.searchParams.get('generator') === 'search') return r.fulfill({ json: { error: { info: 'Search is currently too busy.' } } });
       return r.fulfill({ json: { query: { pages: ['Temple gate', 'Pond'].map((t, i) => ({ title: `File:${t}.jpg`, index: i, imageinfo: [{ mime: 'image/jpeg', thumburl: `https://thumb.wikimedia.org/${i}.png`, descriptionurl: 'https://commons.wikimedia.org/wiki/File:X.jpg', extmetadata: { Artist: { value: '<a href="x">Ebin <b>Sam</b></a><img src=x onerror="window.__bad=1">' }, LicenseShortName: { value: 'CC BY 2.0' } } }] })) } } });
     }
+    if (u.host === 'places.googleapis.com') { // answers only what was asked for, so a wrong field mask shows up
+      const mask = r.request().headers()['x-goog-fieldmask'];
+      if (u.pathname.endsWith(':searchText')) return r.fulfill({ json: mask === 'places.id' ? { places: [{ id: 'P1' }] } : {} });
+      if (u.pathname.endsWith('/P1')) return r.fulfill({ json: mask === 'photos' ? { photos: [{ name: 'places/P1/photos/a', googleMapsUri: 'https://maps.google.com/x', authorAttributions: [{ displayName: 'Asha' }] }] } : {} });
+      return r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="#6a9"/></svg>' });
+    }
     if (u.host === 'thumb.wikimedia.org') return r.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="427"><rect width="640" height="427" fill="${u.pathname.includes('0') ? '#b98a4e' : '#4e8bb9'}"/><path d="M120 427V200L320 80l200 120v227z" fill="#fff8"/></svg>` });
     if (u.host === 'photon.komoot.io' && u.searchParams.get('q')!.startsWith('Temple')) return r.fulfill({ json: { features: [['Attukal Temple', 8.4703, 76.9556], ['Temple Junction', 8.5312, 76.9367]].map(([name, lat, lon], i) => ({ geometry: { coordinates: [lon, lat] }, properties: { osm_type: 'N', osm_id: 900 + i, osm_value: 'attraction', name, city: 'Thiruvananthapuram', country: 'India' } })) } });
     if (u.host === 'photon.komoot.io') return r.fulfill({ json: { features: [{ geometry: { coordinates: [8.2275, 46.8182] }, properties: { osm_type: 'R', osm_id: 51701, osm_value: 'country', name: 'Switzerland', country: 'Switzerland', type: 'country', extent: [5.95, 47.81, 10.49, 45.81] } }] } });

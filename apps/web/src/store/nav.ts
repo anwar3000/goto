@@ -54,7 +54,7 @@ export function stopDrive(arrived = false) {
   void awake(false);
   if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
   useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
-  ui({ navSel: null, found: [], foundSel: null });
+  ui({ navSel: null, shared: null, found: [], foundSel: null });
 }
 
 /** Takes navigation up again where it was stopped. */

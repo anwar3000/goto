@@ -44,6 +44,17 @@ describe('location parsing', () => {
     near(loc('geo:46.948,7.4474?z=12'), 46.948, 7.4474);
     expect(loc('geo:0,0?q=46.948,7.4474(Bern Station)')).toMatchObject({ kind: 'coords', name: 'Bern Station' });
   });
+  it('reads what other apps really share', () => {
+    expect(loc('Madavoorpara Rock Cut Cave Temple\nSanthigiri, Kerala 695589\n0471 000 000\n\nhttps://maps.app.goo.gl/AbC?g_st=awb')).toMatchObject({ kind: 'short', name: 'Madavoorpara Rock Cut Cave Temple' });
+    near(loc('Lunch here! https://example.com/menu and https://maps.google.com/?q=8.5241,76.9366 see you'), 8.5241, 76.9366);
+    near(loc('Meet at 8.52410,76.93660 around 5'), 8.5241, 76.9366);
+    expect(loc('Nice hotel | Booking\nhttps://www.example.com/hotel').kind).toBe('none');
+    expect(loc('https://www.google.com/maps/place/Lulu+Mall,+Anayara,+Kerala/data=!4m2!3m1!1s0x3b05:0x1?utm_source=mstt_1&entry=gps')).toEqual({ kind: 'query', query: 'Lulu Mall, Anayara, Kerala' });
+  });
+  it('finds the position inside a map page', () => {
+    expect(S.positionInPage('x;window.APP_INITIALIZATION_STATE=[[[3520.1,76.9015,8.6241],[0,0,0]')).toEqual({ lat: 8.6241, lon: 76.9015, exact: false });
+    expect(S.positionInPage('a !3d8.6!4d76.9 b')).toMatchObject({ lat: 8.6, exact: true }); expect(S.positionInPage('<html>')).toBeNull();
+  });
   it('passes addresses on for geocoding', () => { expect(loc('MG Road, Kochi').kind).toBe('query'); });
 });
 

@@ -3,10 +3,10 @@ import { ArrowLeft, MapPin, Navigation, Search as SearchIcon, X } from 'lucide-r
 import { bboxOf, formatCoords, formatDistance, haversine, parseLocation } from '@goto/shared';
 import { newPoi, save, saveMany, useData, useSettings, type Change } from '../store/data.ts';
 import { pickOnMap, report, toast, ui, useUi, type Found } from '../store/ui.ts';
-import { planDrive } from '../store/nav.ts';
+import { planDrive, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { mapApi } from '../lib/mapapi.ts';
-import { KINDS, discover, geocode, understand } from '../lib/places.ts';
+import { KINDS, discover, geocode, geocodeLoose, reverse, understand } from '../lib/places.ts';
 import { lookOf, matches, openPoi } from '../lib/pois.ts';
 import { addPoi } from './AddPlace.tsx';
 import { Badge, ICONS } from './Icons.tsx';
@@ -14,16 +14,30 @@ import { Empty } from './Dialogs.tsx';
 import { WebPhotos } from './WebPhotos.tsx';
 import { FolderPicker } from './PlacesPanel.tsx';
 
-/** Opens a shared or pasted link: straight to a saved place when it holds a position, otherwise to a search or the map. */
+const asFound = (p: { lat: number; lon: number; name?: string }, address?: string): Found => ({ id: `held:${p.lat},${p.lon}`, lat: p.lat, lon: p.lon, name: p.name ?? 'Selected spot', address });
+
+/** Text shared from Google Maps, WhatsApp, a browser or anywhere else: shows the place, ready to go to or save. */
 export async function takeLocation(text: string): Promise<void> {
+  const show = (list: Found[], title: string) => {
+    if (useNav.getState().route) { ui({ shared: list[0], navSel: list[0].id, section: 'map', stats: false }); return; } // driving: offered in the nearby list
+    if (list.length === 1) openFound(list, title, list[0]); else showFound(list, title);
+  };
+  toast('Opening the shared place', 'info');
   const r = await understand(text);
   if (r.kind === 'coords') {
-    const p = await addPoi({ lat: r.lat, lon: r.lon, ...(r.name ? { name: r.name } : {}), source: 'link', notes: r.approximate ? 'Position is approximate: the shared link did not contain the exact pin.' : undefined });
-    ui({ follow: false, section: 'map' }); mapApi.fly(p, 15);
-  } else if (r.kind === 'query') {
-    const found = await geocode(r.query, mapApi.center());
-    if (found.length) showFound(found, r.query); else await manual(`Nothing found for “${r.query}”.`);
-  } else await manual('That link has no position GoTo can read.');
+    const f = asFound(r, r.approximate ? 'Position is approximate' : formatCoords(r)); show([f], f.name);
+    if (r.approximate) toast('The link had no exact pin, so check the position on the map.', 'info');
+    const a = await reverse(r).catch(() => null), named = (x: Found): Found => ({ ...x, address: a!.address, city: a!.city, region: a!.region, country: a!.country, name: x.name === 'Selected spot' ? a!.address!.split(',').slice(0, 2).join(',') : x.name });
+    if (a?.address) { const s = useUi.getState(); if (s.found[0]?.id === f.id) ui({ found: [named(f)] }); if (s.shared?.id === f.id) ui({ shared: named(f) }); }
+    return;
+  }
+  // A web page about a place: its title usually starts with the name.
+  const title = text.split('\n').map((l) => l.trim()).find((l) => l && !/^https?:/i.test(l))?.split(/\s[|–—·-]\s|\s*[|·]\s*/)[0], q = r.kind === 'query' ? r.query : title;
+  if (!q) return manual('GoTo found no place in what was shared.');
+  const { found, exact } = await geocodeLoose(q, mapApi.center());
+  if (!found.length) return manual(`Nothing found for “${q.slice(0, 60)}”.`);
+  show(found, q);
+  if (!exact) toast('These are the closest matches. Check that it is the right place.', 'info');
 }
 async function manual(why: string) {
   toast(`${why} Tap the spot on the map instead.`, 'info');
@@ -67,7 +81,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
       {open && (
         <div className="absolute inset-x-0 top-full z-30 mt-2 max-h-[62dvh] overflow-y-auto rounded-xl bg-panel py-1 shadow-xl">
           {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">Find in this part of the map</p><div className="flex flex-wrap gap-2 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="chip" onClick={() => void kind(k)}><I size={16} />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
-          {direct && <button className="row font-semibold" onClick={() => { const t = q; close(); void takeLocation(t).catch(report); }}><MapPin size={20} className="shrink-0" />{parsed.kind === 'coords' ? `Save ${parsed.name ?? formatCoords(parsed)}` : 'Open this map link and save the place'}</button>}
+          {direct && <button className="row font-semibold" onClick={() => { const t = q; close(); void takeLocation(t).catch(report); }}><MapPin size={20} className="shrink-0" />{parsed.kind === 'coords' ? `Show ${parsed.name ?? formatCoords(parsed)}` : 'Open this map link'}</button>}
           {mine.map((p) => <button key={p.id} className="row" onClick={() => { close(); openPoi(p.id); }}><Badge {...lookOf(p, cats)} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="block truncate text-sm text-muted">{p.address ?? 'Saved place'}</span></span></button>)}
           {res.map((r) => <button key={r.id} className="row" onClick={() => { const t = q; close(); openFound(res, t, r); }}><MapPin size={22} className="mx-0.5 shrink-0 text-info" /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.name}</span><span className="block truncate text-sm text-muted">{r.address}</span></span><span className="num text-sm text-muted">{mapApi.center() && formatDistance(haversine(mapApi.center()!, r), units)}</span></button>)}
           {state === 'busy' && <p className="px-3 py-3 text-muted">Searching</p>}{state === 'none' && !mine.length && <Empty title="Nothing found">Check the spelling, or paste a map link.</Empty>}{!['idle', 'busy', 'none'].includes(state) && <p className="px-3 py-3 text-rec">{state}</p>}

@@ -37,7 +37,17 @@ q "SELECT data FROM records WHERE type='track'"
 q "SELECT data FROM records WHERE type='track'" | python3 -c 'import json,sys; t=json.loads(sys.stdin.read()); assert t["status"]=="done" and 1200<t["distance"]<1800, t; print("ok: the app worked out %d m from what the service recorded" % t["distance"])'
 
 adb shell am start -a android.intent.action.VIEW -d "'geo:8.6,76.95?q=8.6,76.95(Lighthouse)'" $P; sleep 5
-[ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Lighthouse%'")" = 1 ]; echo "ok: a geo: link becomes a place"
+wait_for 'Lighthouse'; page 'document.body.innerText' | grep -q 'Save place'; echo "ok: a geo: link opens the place"
+
+# Shared from another app while GoTo is closed, as from Google Maps, WhatsApp or a browser
+adb shell am force-stop $P; sleep 1
+adb shell am start -W -a android.intent.action.SEND -t text/plain -n $P/.MainActivity --es android.intent.extra.TEXT "'Beach meeting https://maps.google.com/?q=8.4000,76.9780'"
+wait_for 'Beach meeting'; echo "ok: shared text opens the place from a cold start"
+adb shell am start -W -a android.intent.action.PROCESS_TEXT -t text/plain -n $P/.MainActivity --es android.intent.extra.PROCESS_TEXT "'8.45000, 76.95000'"
+wait_for '8.45'; echo "ok: selected text opens the place"
+# The real thing depends on Google's site, so this reports without failing the build
+adb shell am start -W -a android.intent.action.SEND -t text/plain -n $P/.MainActivity --es android.intent.extra.TEXT "'https://maps.app.goo.gl/BPeoRxtfiJHPYug69'"
+sleep 12; echo "live link says: $(page 'document.querySelector("article,section h2,h2")?.innerText + " | " + [...document.querySelectorAll("h2,[role=status]")].map((e)=>e.innerText).join(" / ")' || true)"
 adb shell input keyevent KEYCODE_BACK; sleep 1
 ! adb logcat -d | grep -q "FATAL EXCEPTION"; echo "ok: no crash"
 
