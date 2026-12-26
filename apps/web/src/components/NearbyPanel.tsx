@@ -54,7 +54,7 @@ function useNearby() {
 }
 
 const SearchField = ({ q, set, focus }: { q: string; set: (q: string) => void; focus?: boolean }) => (
-  <div className="relative mt-1"><SearchIcon size={17} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" aria-hidden /><input className="field !pr-10 !pl-9" autoFocus={focus} placeholder="Search" aria-label="Search for a place to go" autoComplete="off" enterKeyHint="search" value={q} onChange={(e) => { set(e.target.value); ui({ navSel: null }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />{q && <button className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted" aria-label="Clear search" onClick={() => set('')}><X size={18} /></button>}</div>
+  <div className="relative mt-1"><SearchIcon size={17} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" aria-hidden /><input data-search="drive" className="field !pr-10 !pl-9" autoFocus={focus} placeholder="Search" aria-label="Search for a place to go" autoComplete="off" enterKeyHint="search" value={q} onChange={(e) => { set(e.target.value); ui({ navSel: null }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />{q && <button className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted" aria-label="Clear search" onClick={() => set('')}><X size={18} /></button>}</div>
 );
 const KindSelect = ({ kind, set, className }: { kind: string; set: (k: string) => void; className: string }) => (
   <select className={className} aria-label="Places to show" value={kind} onChange={(e) => { set(e.target.value); ui({ navSel: null }); }}><option value="saved">My places</option>{KINDS.filter((k) => k.id !== 'airport').map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
@@ -96,12 +96,12 @@ export function NearbyPanel() {
 
 /** The same list on the folded screen: a row of chips above the buttons, so the map stays in view. */
 export function NearbyStrip() {
-  const { kind, setKind, q, setQ, state, list } = useNearby(), [typing, setTyping] = useState(false), sel = useUi((s) => s.navSel), { units } = useSettings(), cur = list.find((n) => n.place.id === sel);
+  const { kind, setKind, q, setQ, state, list } = useNearby(), typing = useUi((s) => s.navSearch), sel = useUi((s) => s.navSel), { units } = useSettings(), cur = list.find((n) => n.place.id === sel);
   return (
     <section aria-label="Nearby places" className="mb-3 space-y-2">
       {cur && <div className="rounded-2xl bg-panel p-3 shadow-[0_2px_12px_rgb(0_0_0/.35)]"><div className="mb-2 flex items-center gap-2.5"><Badge icon={cur.place.icon} color={cur.place.color} /><span className="min-w-0 flex-1"><span className="line-clamp-2 leading-tight font-bold">{cur.place.name}</span><span className="num text-sm text-muted">{formatDistance(cur.distance, units)} {where(cur)}</span></span><button className="icon-btn" aria-label="Close" onClick={() => ui({ navSel: null })}><X size={20} /></button></div><div className="space-y-2"><Choice n={cur} /><WebPhotos key={cur.place.id} of={cur.place} ask /></div></div>}
-      {typing && <div className="rounded-xl bg-panel px-2 pt-1 pb-2 shadow-md"><SearchField q={q} set={setQ} focus /></div>}
-      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]"><button className="chip !min-h-12 !rounded-xl shadow-md" aria-label="Search for a place" aria-pressed={typing} onClick={() => { if (typing) setQ(''); setTyping(!typing); }}><SearchIcon size={19} /></button><KindSelect kind={kind} set={setKind} className="chip !min-h-12 !rounded-xl shadow-md" />
+      {typing && <div className="flex items-end rounded-xl bg-panel px-2 pt-1 pb-2 shadow-md"><div className="flex-1"><SearchField q={q} set={setQ} focus /></div><button className="icon-btn" aria-label="Close search" onClick={() => { setQ(''); ui({ navSearch: false }); }}><X size={20} /></button></div>}
+      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]"><KindSelect kind={kind} set={setKind} className="chip !min-h-12 !rounded-xl shadow-md" />
         {list.slice(0, 10).map((n) => <button key={n.place.id} className="chip !min-h-12 !rounded-xl !px-2 shadow-md" aria-pressed={sel === n.place.id} onClick={() => ui({ navSel: n.place.id })}><Badge icon={n.place.icon} color={n.place.color} size={24} /><span className="max-w-28 truncate">{n.place.name}</span><b className="num">{formatDistance(n.distance, units)}</b></button>)}
         {(state || !list.length) && <span className="chip !min-h-12 !rounded-xl font-normal text-muted shadow-md">{state || 'Nothing near this route'}</span>}</div>
     </section>

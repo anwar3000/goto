@@ -33,3 +33,19 @@ export async function fakes(page: Page, o: { down?: boolean } = {}) {
     return r.fulfill({ status: 404, body: '' });
   });
 }
+
+/** A routing service with three roads: quick lanes, a slower highway and a quick toll road. The lorry profile leaves the lanes out. */
+export async function fakeValhalla(page: Page) {
+  const R = { lanes: [0, 600, 9, 'Temple Lane', false], highway: [0.012, 780, 12, 'NH 66', false], toll: [-0.012, 540, 11, 'Toll Bypass', true] } as const, asked: any[] = []; let last: (keyof typeof R)[] = [];
+  const enc = (ps: number[][]) => { let out = '', la = 0, lo = 0; const e = (v: number) => { let n = v < 0 ? ~(v << 1) : v << 1; while (n >= 32) { out += String.fromCharCode((32 | (n & 31)) + 63); n >>= 5; } out += String.fromCharCode(n + 63); }; for (const [a, b] of ps) { const x = Math.round(a * 1e6), y = Math.round(b * 1e6); e(x - la); e(y - lo); la = x; lo = y; } return out; };
+  const shapes = new Map<string, keyof typeof R>();
+  await page.route(/valhalla1\.openstreetmap\.de/, async (r) => {
+    const q = JSON.parse(r.request().postData()!), u = new URL(r.request().url());
+    if (u.pathname === '/trace_attributes') { const k = shapes.get(q.encoded_polyline)!; if (!k) return r.fulfill({ status: 400, json: {} }); const km = R[k][2]; return r.fulfill({ json: { edges: k === 'lanes' ? [{ length: km * 0.4, road_class: 'secondary' }, { length: km * 0.6, road_class: 'residential' }] : [{ length: km * 0.95, road_class: 'trunk', toll: k === 'toll' }, { length: km * 0.05, road_class: 'residential' }] } }); }
+    asked.push(q);
+    const free = (q.costing_options?.[q.costing]?.use_tolls ?? 0.5) === 0, keys = (q.costing === 'truck' ? ['toll', 'highway'] : ['toll', 'lanes', 'highway']).filter((k) => !free || k !== 'toll').slice(0, 1 + (q.alternates ?? 0)) as (keyof typeof R)[]; last = keys;
+    const trip = (k: keyof typeof R) => { const [bend, time, length, road, has_toll] = R[k], a = q.locations[0], b = q.locations.at(-1), pts = [[a.lat, a.lon], [(a.lat + b.lat) / 2, (a.lon + b.lon) / 2 + bend], [b.lat, b.lon]], shape = enc(pts); shapes.set(shape, k); return { trip: { summary: { time, length, has_toll }, legs: [{ shape, maneuvers: [{ type: 1, instruction: `Drive on ${road}.`, street_names: [road], begin_shape_index: 0 }, { type: 10, instruction: 'Turn right.', begin_shape_index: 1, street_names: [road] }, { type: 4, instruction: 'You have arrived.', begin_shape_index: 2 }] }] } }; };
+    return r.fulfill({ json: { ...trip(last[0]), alternates: last.slice(1).map(trip) } });
+  });
+  return asked;
+}

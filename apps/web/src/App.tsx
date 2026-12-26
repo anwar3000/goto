@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Cloud, CloudOff, Crosshair, Layers, LocateFixed, Map as MapIcon, MapPin, Maximize, OctagonX, Route, Settings as Gear, Star, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Cloud, CloudOff, Crosshair, Layers, LocateFixed, Map as MapIcon, MapPin, Maximize, Route, Settings as Gear, Star, type LucideIcon } from 'lucide-react';
 import { useData } from './store/data.ts';
 import { setPrefs, toast, ui, useUi, type Section } from './store/ui.ts';
-import { resumeDrive, stopDrive, useNav } from './store/nav.ts';
+import { useNav } from './store/nav.ts';
 import { startLocation, useLoc } from './lib/location.ts';
 import { useRec } from './lib/recorder.ts';
 import { useSync } from './lib/sync.ts';
@@ -15,7 +15,7 @@ import { PlacesPanel, QuickFavorites } from './components/PlacesPanel.tsx';
 import { PoiDetail } from './components/PoiDetail.tsx';
 import { AddPlaceButton, JustAdded } from './components/AddPlace.tsx';
 import { FoundPanel, SearchBox } from './components/Search.tsx';
-import { DriveBar, RoutePreview, SpeedChip } from './components/Drive.tsx';
+import { ActionBar, DriveBar, RoutePreview, SpeedChip } from './components/Drive.tsx';
 import { NearbyPanel, NearbyStrip } from './components/NearbyPanel.tsx';
 import { TripsPanel } from './components/TripsPanel.tsx';
 import { HistoryPanel } from './components/HistoryPanel.tsx';
@@ -34,12 +34,6 @@ function go(id: Section) {
   if (s.prefs.panelHidden && id !== 'map' && id !== 'settings') setPrefs({ panelHidden: false });
   if (id === 'settings') { ui({ section: id, stats: false }); return; }
   ui({ section: id, stats: false, poiId: null, editPoi: null, found: [], foundSel: null, routes: null, replay: null, snap: id === 'map' ? 0 : s.section === id && s.snap ? 0 : 1, ...(id !== s.section ? { tripId: null, tracks: [], stops: [] } : {}) });
-}
-/** No question asked, since the driver may be moving; a mistaken tap is undone from the message. */
-function stopNavigation() {
-  const arrived = useNav.getState().arrived;
-  stopDrive(arrived);
-  toast(`Navigation stopped.${useRec.getState().trackId ? ' Your journey is still being recorded.' : ''}`, 'info', arrived ? undefined : { label: 'Resume', run: resumeDrive });
 }
 function useContent(wide: boolean): ReactNode {
   const { section, poiId, found, routes } = useUi(), has = useData((s) => !!poiId && !!s.poi[poiId]), nav = useNav((s) => !!s.route);
@@ -101,20 +95,21 @@ function Sheet({ children, contentKey, away }: { children: ReactNode; contentKey
 function PickBanner() { const p = useUi((s) => s.pick); return p ? <div className="plate absolute inset-x-3 top-[calc(var(--sat)+10px)] z-40 mx-auto flex max-w-md items-center gap-2 py-2 pr-2 pl-4"><p className="flex-1 text-lg font-bold">{p.title}</p><button className="min-h-11 rounded-lg px-3 font-semibold underline" onClick={() => p.done(null)}>Cancel</button></div> : null; }
 
 function MapArea({ dark, wide }: { dark: boolean; wide: boolean }) {
-  const nav = useNav((s) => !!s.route), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), busy = nav || replay || pick, short = useLayout() === 'short', beside = short && !busy ? 348 : 0;
+  const nav = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), drawer = useUi((s) => !s.prefs.panelHidden) && wide, layout = useLayout(), replay = useUi((s) => !!s.replay), pick = useUi((s) => !!s.pick), snap = useUi((s) => s.snap), section = useUi((s) => s.section), content = useContent(wide), poiId = useUi((s) => s.poiId), busy = (nav && !planning) || replay || pick, short = layout === 'short', beside = short && !busy ? 348 : 0;
   const card = <><JustAdded />{replay && <ReplayBar />}</>;
   return (
     <main style={{ '--cover': wide || busy || short ? '0px' : snap === 0 ? '112px' : '52%', '--beside': `${beside}px` } as CSSProperties} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <MapView dark={dark} /><PickBanner />
       {!pick && <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2 p-2 [&>*]:pointer-events-auto" style={wide ? undefined : { paddingTop: 'calc(var(--sat) + 8px)', left: beside }}>
         {nav ? <div className="mx-auto max-w-xl"><DriveBar /></div> : !replay && (snap < 2 || wide || short) && <div className={wide ? 'flex items-start gap-2' : ''}><div className="max-w-lg flex-1"><SearchBox>{!wide && <SyncBadge />}</SearchBox></div></div>}
-        {(snap < 2 || wide || short) && <div className="!pointer-events-none flex flex-wrap gap-2 [&>*]:pointer-events-auto">{!nav && <SpeedChip />}<RecBadge /></div>}
+        {(snap < 2 || wide || short) && <div className="!pointer-events-none flex flex-wrap gap-2 [&>*]:pointer-events-auto">{!nav && <SpeedChip />}<RecBadge /><span className="ml-auto"><AddPlaceButton /></span></div>}
       </div>}
       {/* kept alive while hidden, so picking a spot or replaying a journey returns to the same place */}
-      {!wide && !nav && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}</Sheet>}
+      {!wide && (!nav || planning) && <Sheet away={busy} contentKey={`${section}${poiId}`}>{content}{planning && <div className="h-20" />}</Sheet>}
+      {!wide && planning && !replay && !pick && <div className="absolute bottom-0 left-0 z-30 border-t border-line bg-panel p-2" style={{ width: short ? 348 : '100%', paddingBottom: nav ? 'calc(var(--sab) + 8px)' : 8 }}><ActionBar layout={layout} /></div>}
       {!pick && <div className="pointer-events-none absolute inset-x-0 z-10 px-3 transition-[bottom] duration-200" style={{ left: beside, bottom: wide || busy || short ? 42 : snap === 0 ? 148 : 'calc(52% + 34px)', display: !wide && !short && snap === 2 && !busy ? 'none' : undefined }}>
-        {nav && !wide && <div className="pointer-events-auto"><NearbyStrip /></div>}
-        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><AddPlaceButton />{nav && <button className="btn btn-danger !min-h-14 !rounded-xl px-6 text-lg shadow-[0_2px_8px_rgb(0_0_0/.35)]" onClick={stopNavigation}><OctagonX /> Stop</button>}{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
+        {nav && !planning && !wide && <div className="pointer-events-auto"><NearbyStrip /></div>}
+        <div className="mb-3 flex items-end justify-between [&>*]:pointer-events-auto"><div className="!pointer-events-none [&>*]:pointer-events-auto">{!drawer && !replay && (wide || !planning) && <ActionBar layout={layout} floating />}</div>{(wide || short || snap === 0 || busy) && <MapButtons />}</div>
         <div className="pointer-events-auto mx-auto max-w-md">{card}</div>
       </div>}
     </main>
@@ -146,7 +141,7 @@ export function App() {
     <div className="flex h-full flex-col" style={{ paddingLeft: 'var(--sal)', paddingRight: 'var(--sar)', paddingBottom: 'var(--sab)' }}>
       <header className="flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 pb-1" style={{ paddingTop: 'calc(var(--sat) + 4px)' }}><nav aria-label="Sections" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">{tabs}</nav><SyncBadge /></header>
       <div ref={root} className="relative flex min-h-0 flex-1">
-        {!prefs.panelHidden && <><aside style={{ width: `${w}%` }} className="side @container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
+        {!prefs.panelHidden && <><aside style={{ width: `${w}%` }} className="side @container flex min-w-0 shrink-0 flex-col bg-panel" aria-label="Side panel"><div ref={side} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">{content}</div><div className="thumb shrink-0 border-t border-line p-2"><ActionBar layout="wide" /></div><p className="shrink-0 border-t border-line py-0.5 pt-1 text-center text-xs text-muted">GoTo {__VERSION__}</p></aside>
           <div role="separator" aria-orientation="vertical" aria-label="Resize side panel" aria-valuenow={Math.round(w)} aria-valuemin={20} aria-valuemax={40} tabIndex={0} className="relative z-20 w-2 shrink-0 cursor-col-resize touch-none bg-line after:absolute after:inset-y-0 after:-inset-x-2"
             onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }} onPointerUp={(e) => { const x = (e.clientX - root.current!.getBoundingClientRect().left) / root.current!.clientWidth; if (x < 0.12) { setPrefs({ panelHidden: true }); setW(prefs.panel); } else setPrefs({ panel: w }); }} onKeyDown={(e) => { const d = e.key === 'ArrowLeft' ? -2 : e.key === 'ArrowRight' ? 2 : 0; if (d) { const v = Math.max(20, Math.min(40, w + d)); setW(v); setPrefs({ panel: v }); } }}><span className="absolute top-1/2 left-1/2 h-10 w-1 -translate-1/2 rounded-full bg-muted" /></div></>}
         {<button aria-label={prefs.panelHidden ? 'Open side panel' : 'Minimize side panel'} aria-expanded={!prefs.panelHidden} onClick={() => setPrefs({ panelHidden: !prefs.panelHidden })} style={{ left: prefs.panelHidden ? 0 : `calc(${w}% + 8px)` }} className="absolute top-1/2 z-20 flex h-20 w-8 -translate-y-1/2 items-center justify-center rounded-r-xl bg-panel text-ink shadow-[2px_0_5px_rgb(0_0_0/.25)] active:bg-raised">{prefs.panelHidden ? <ChevronRight /> : <ChevronLeft />}</button>}

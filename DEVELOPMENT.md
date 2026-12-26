@@ -1,6 +1,6 @@
 # Development status
 
-Version 0.1.4. "Tested" says what actually ran. Nothing here is a placeholder.
+Version 0.1.5. "Tested" says what actually ran. Nothing here is a placeholder.
 
 ## Done
 
@@ -16,6 +16,7 @@ Version 0.1.4. "Tested" says what actually ran. Nothing here is a placeholder.
 | Drive me: alternatives, turn-by-turn, rerouting, arrival, voice, driving bar | Unit tests, browser with simulated drive |
 | While driving: saved or public places coming up, with live distance; switch to one or add it as a stop | Unit tests, browser with simulated drive and fake services |
 | Search in the side panel, also while driving; free photos of places with credit | Browser with fake services; the photo service answered for Thiruvananthapuram |
+| Route choices (fastest, wider roads, avoid tolls, avoid narrow roads), up to three routes, changing route during a drive | Unit tests, browser with a stand-in service; the real service's answers are printed by CI. Widths are not mapped, so class of road and lanes are used |
 | Sharing into GoTo from map apps, messages and browsers; selected text; also during a drive | Unit tests, browser, emulated phone from a cold start |
 | Google photos of places, off until turned on | Browser with a fake service. **Not yet tried with a real key** |
 | Press and hold to drop a pin; Stop and Resume; side panel minimizes | Browser |

@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
-import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, MoveUpRight, Navigation, RefreshCw, Undo2, Volume2, VolumeX, X } from 'lucide-react';
-import { appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, wazeLink, type RouteStep } from '@goto/shared';
+import { flushSync } from 'react-dom';
+import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, MoveUpRight, Navigation, OctagonX, RefreshCw, Search, Split, Undo2, Volume2, VolumeX, X } from 'lucide-react';
+import { NO_CHOICE, appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, viaRoads, wazeLink, type Route, type RouteChoice, type RouteStep } from '@goto/shared';
 import { saveSettings, useSettings } from '../store/data.ts';
 import { report, setPrefs, ui, useUi, toast } from '../store/ui.ts';
-import { startDrive, useNav } from '../store/nav.ts';
+import { otherRoutes, replan, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { isNative, native } from '../lib/native.ts';
 import { routeBounds } from '../lib/routing.ts';
 import { mapApi } from '../lib/mapapi.ts';
 import { clock, speedText, speedUnit } from '../lib/format.ts';
+import type { Layout } from '../lib/layout.ts';
 import { Modal, Switch } from './Dialogs.tsx';
 
 function Arrow({ s, size }: { s: RouteStep | null; size: number }) {
@@ -25,7 +27,7 @@ const Dot = ({ s }: { s: keyof typeof GPS }) => <span className="size-2.5 shrink
 
 /** The overhead sign: next manoeuvre large, then the four numbers a driver glances at. */
 export function DriveBar() {
-  const { route, to, progress, arrived, rerouting } = useNav(), { speed, status, fix } = useLoc(), { units, voice } = useSettings(), [, tick] = useState(0);
+  const { route, to, progress, arrived, rerouting } = useNav(), { speed, status, fix } = useLoc(), { units } = useSettings(), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 15000); return () => clearInterval(t); }, []);
   if (!route || !to) return null;
   const p = progress, live = status === 'good' || status === 'poor';
@@ -36,7 +38,6 @@ export function DriveBar() {
           <Arrow s={p?.next ?? null} size={52} />
           <div className="min-w-0 flex-1"><p className="num text-3xl leading-none font-extrabold">{p ? formatDistance(p.toNext, units) : '––'}</p><p className="mt-1 line-clamp-2 text-lg leading-tight font-semibold">{rerouting ? 'Finding a new route' : p ? p.offRoute > 60 ? 'Off the route' : p.next?.text ?? 'Continue' : 'Waiting for GPS'}</p></div>
         </>}
-        <div className="flex flex-col self-start"><button className="flex size-11 items-center justify-center" aria-label={voice ? 'Mute voice' : 'Turn on voice'} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 /> : <VolumeX />}</button></div>
       </div>
       <dl className="num mt-2 grid grid-cols-4 gap-1 border-t-2 border-white/40 pt-2 leading-tight">
         <Stat k={speedUnit(units)} v={live ? speedText(speed, units) : '––'} label="Speed" /><Stat k="to go" v={p ? formatDistance(p.remaining, units) : '––'} label="Distance to destination" />
@@ -62,17 +63,58 @@ export function OpenElsewhere({ to, via = [], close }: { to: { lat: number; lon:
   return <Modal title="Navigate with another app" onClose={close}><div className="grid gap-2"><button className="btn" onClick={() => void go(g)}>Google Maps</button><button className="btn" onClick={() => void go(wazeLink(to))}>Waze</button>{isNative ? <button className="btn" onClick={() => void go(geoUri(to))}>Choose an app on this phone</button> : <button className="btn" onClick={() => void go(appleNavLink(to))}>Apple Maps</button>}</div>{via.length > 0 && <p className="mt-3 text-sm text-muted">{via.length > 9 ? 'Google Maps takes the first 9 stops only. ' : 'Google Maps gets all the stops. '}The others go straight to the last stop.</p>}</Modal>;
 }
 
-export function RoutePreview() {
-  const r = useUi((s) => s.routes)!, rec = useUi((s) => s.prefs.recordOnDrive), recording = useRec((s) => !!s.trackId), { units } = useSettings(), [other, setOther] = useState(false), cur = r.routes[r.sel];
-  useEffect(() => { const t = setTimeout(() => mapApi.fit(routeBounds(cur)), 60); return () => clearTimeout(t); }, [cur]);
+/** Goes to whichever search field fits the screen. The field takes the focus within the tap, or the keyboard would stay shut. */
+export function openSearch(layout: Layout) {
+  const s = useUi.getState(), drawer = layout === 'wide' && !s.prefs.panelHidden, driving = !!useNav.getState().route;
+  flushSync(() => {
+    if (driving) ui({ routes: null, section: 'map', stats: false, navSearch: !drawer, snap: 0 });
+    else ui({ routes: null, poiId: null, editPoi: null, found: [], foundSel: null, stats: false, ...(drawer ? { section: 'places', tripId: null } : { snap: 0 }) });
+  });
+  document.querySelector<HTMLInputElement>(`input[data-search="${driving ? 'drive' : drawer ? 'panel' : 'map'}"]`)?.focus();
+}
+/** Search, voice and the one big button, where the left thumb rests. */
+export function ActionBar({ layout, floating }: { layout: Layout; floating?: boolean }) {
+  const driving = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), busyPlan = useUi((s) => !!s.routes?.busy), rec = useUi((s) => s.prefs.recordOnDrive), { voice } = useSettings(), [busy, setBusy] = useState(false);
+  const small = `flex size-14 shrink-0 items-center justify-center rounded-xl active:bg-line ${floating ? 'bg-panel shadow-[0_1px_5px_rgb(0_0_0/.4)]' : 'bg-raised'}`, big = 'flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl px-4 pt-0.5 text-lg leading-tight font-extrabold';
+  const idle = !driving && !planning, wideSearch = idle && !floating;
   return (
-    <section aria-label="Route" className="px-4 pb-6">
-      <div className="flex items-center"><h2 className="flex-1 truncate text-lg">To {r.to.name}</h2><button className="icon-btn -mr-2" aria-label="Close route" onClick={() => ui({ routes: null, snap: 0 })}><X /></button></div>
-      <div role="radiogroup" aria-label="Routes" className="mb-3 space-y-1">{r.routes.map((x, i) => <button key={i} role="radio" aria-checked={i === r.sel} onClick={() => ui({ routes: { ...r, sel: i } })} className={`flex w-full items-center gap-3 rounded-lg border-2 px-3 py-2 text-left ${i === r.sel ? 'border-go bg-sel' : 'border-line'}`}><span className="num min-w-0 flex-1"><b className="text-lg">{formatDuration(x.duration * 1000)}</b><span className="block truncate text-sm text-muted">{x.summary || (i === 0 ? 'Fastest route' : `Route ${i + 1}`)}</span></span><span className="num shrink-0 text-right font-semibold whitespace-nowrap">{formatDistance(x.distance, units)}<span className="block text-sm font-normal text-muted">{clock(Date.now() + x.duration * 1000)}</span></span></button>)}</div>
-      {recording ? <p className="mb-2 text-sm text-muted">This journey is already being recorded.</p> : <Switch on={rec} set={(v) => setPrefs({ recordOnDrive: v })} label="Record this journey" note="Adds the drive to your travel history" />}
-      <button className="plate mt-2 flex min-h-16 w-full items-center justify-center gap-3 text-xl font-extrabold" onClick={() => void startDrive(rec).catch(report)}><Navigation className="fill-white" />Start navigation</button>
+    <div role="group" aria-label="Quick actions" className={`flex gap-2 ${floating ? '' : 'flex-wrap'}`}>
+      <button className={wideSearch ? `${big} bg-raised active:bg-line` : small} aria-label="Search for a place" onClick={() => openSearch(layout)}><Search size={24} />{wideSearch && 'Search'}</button>
+      {!idle && <button className={small} aria-label={voice ? 'Mute voice' : 'Turn on voice'} aria-pressed={voice} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 size={24} /> : <VolumeX size={24} className="text-rec" />}</button>}
+      {driving && !planning && <button className={small} aria-label="Other routes" aria-busy={busy} disabled={busy} onClick={() => { setBusy(true); void otherRoutes().catch(report).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
+      {planning ? <button className={`${big} bg-plate text-white active:brightness-110`} disabled={busyPlan} onClick={() => { if (driving) takeRoute(); else void startDrive(rec).catch(report); }}><Navigation size={22} className="shrink-0 fill-white" />{driving ? 'Use this route' : 'Start navigation'}</button>
+        : driving && <button className={`${big} btn-danger ${floating ? 'shadow-[0_2px_8px_rgb(0_0_0/.35)]' : ''}`} onClick={stopNavigation}><OctagonX size={22} className="shrink-0" />Stop</button>}
+    </div>
+  );
+}
+const Chip = ({ on, set, role, children }: { on: boolean; set: () => void; role: 'radio' | 'switch'; children: string }) => <button role={role} aria-checked={on} onClick={set} className={`min-h-12 w-full rounded-lg border-2 px-2 py-1 text-left text-sm leading-tight font-semibold ${on ? 'border-go bg-sel' : 'border-line'}`}>{children}</button>;
+function RouteChoices() {
+  const c = useSettings().routeChoice ?? NO_CHOICE, set = (p: Partial<RouteChoice>) => void saveSettings({ routeChoice: { ...c, ...p } }).then(replan).catch(report);
+  return (
+    <div className="@container mb-3"><div className="grid gap-1.5 @[340px]:grid-cols-2">
+      <div role="radiogroup" aria-label="Kind of route" className="grid grid-cols-2 gap-1.5"><Chip role="radio" on={c.prefer === 'fastest'} set={() => set({ prefer: 'fastest' })}>Fastest</Chip><Chip role="radio" on={c.prefer === 'wide'} set={() => set({ prefer: 'wide' })}>Wider roads</Chip></div>
+      <div className="grid grid-cols-2 gap-1.5"><Chip role="switch" on={c.avoidTolls} set={() => set({ avoidTolls: !c.avoidTolls })}>Avoid tolls</Chip><Chip role="switch" on={c.avoidNarrow} set={() => set({ avoidNarrow: !c.avoidNarrow })}>Avoid narrow roads</Chip></div>
+    </div></div>
+  );
+}
+export function RoutePreview() {
+  const r = useUi((s) => s.routes)!, rec = useUi((s) => s.prefs.recordOnDrive), recording = useRec((s) => !!s.trackId), driving = useNav((s) => !!s.route), { units, routeChoice } = useSettings(), [other, setOther] = useState(false), cur = r.routes[r.sel];
+  useEffect(() => { const t = setTimeout(() => mapApi.fit(routeBounds(cur)), 60); return () => clearTimeout(t); }, [cur.points]);
+  const quickest = Math.min(...r.routes.map((x) => x.duration)), noTolls = routeChoice?.avoidTolls;
+  const about = (x: Route) => [x.roads && `${Math.round(x.roads.main / Math.max(1, x.roads.total) * 100)}% main roads`, x.roads && x.roads.small > 100 && `${formatDistance(x.roads.small, units)} small roads`, x.toll ? 'tolls' : x.toll === false && noTolls ? 'no tolls' : ''].filter(Boolean).join(', ').replace(/^./, (l) => l.toUpperCase());
+  return (
+    <section aria-label="Route" className="px-3 pb-6">
+      <div className="flex items-center"><h2 className="flex-1 truncate text-lg">To {r.to.name}</h2><button className="icon-btn -mr-2" aria-label="Close route" onClick={() => ui({ routes: null, snap: 0, ...(driving ? { follow: true } : {}) })}><X /></button></div>
+      <RouteChoices />
+      <div role="radiogroup" aria-label="Routes" aria-busy={r.busy} className={`mb-3 space-y-1.5 ${r.busy ? 'opacity-50' : ''}`}>{r.routes.map((x, i) => <button key={i} role="radio" aria-checked={i === r.sel} disabled={r.busy} onClick={() => ui({ routes: { ...r, sel: i } })} className={`block w-full rounded-lg border-2 px-2.5 py-2 text-left ${i === r.sel ? 'border-go bg-sel' : 'border-line'}`}>
+        <span className="num flex flex-wrap items-baseline justify-between gap-x-2"><b className="text-lg leading-tight">{formatDuration(x.duration * 1000)}</b><span className="text-sm font-semibold">{formatDistance(x.distance, units)}</span></span>
+        {i === 0 ? <span className="block text-sm font-bold text-go">Best for you</span> : <span className="block text-sm font-semibold">{x.duration === quickest ? 'Quickest' : Math.abs(x.duration - r.routes[0].duration) < 60 ? 'About the same time' : `${formatDuration(Math.abs(x.duration - r.routes[0].duration) * 1000)} ${x.duration > r.routes[0].duration ? 'longer' : 'shorter'}`}</span>}
+        <span className="line-clamp-2 text-sm text-muted">{x.summary || viaRoads(x) || `Route ${i + 1}`}</span>{about(x) && <span className="num block text-sm text-muted">{about(x)}</span>}</button>)}</div>
+      {r.ignored && <p role="alert" className="mb-3 text-sm text-rec">Your choices above could not be applied just now, so these are ordinary routes.</p>}
+      {noTolls && cur.toll && <p className="mb-3 text-sm text-rec">No way around the toll was found.</p>}
+      {driving ? null : recording ? <p className="mb-2 text-sm text-muted">This journey is already being recorded.</p> : <Switch on={rec} set={(v) => setPrefs({ recordOnDrive: v })} label="Record this journey" note="Adds the drive to your travel history" />}
       <button className="btn mt-2 w-full" onClick={() => setOther(true)}><ExternalLink size={18} /> Google Maps or another app</button>
-      <p className="mt-3 text-sm text-muted">Times are for free-flowing roads: {cur.provider} has no live traffic. Google Maps does.</p>
+      <p className="mt-3 text-sm text-muted">Road widths are seldom on the map, so GoTo goes by the kind of road and its lanes. Times are for free-flowing roads: {cur.provider} has no live traffic. Google Maps does.</p>
       <details className="mt-2"><summary className="min-h-10 cursor-pointer pt-2 font-semibold">Directions</summary><ol className="divide-y divide-line">{cur.steps.map((s, i) => <li key={i} className="flex items-center gap-3 py-2"><Arrow s={s} size={20} /><span className="flex-1">{s.text}</span><span className="num text-sm text-muted">{formatDistance(s.at, units)}</span></li>)}</ol></details>
       {other && <OpenElsewhere to={r.to} via={r.via} close={() => setOther(false)} />}
     </section>

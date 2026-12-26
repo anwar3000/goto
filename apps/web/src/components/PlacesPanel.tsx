@@ -159,7 +159,7 @@ export function PlacesPanel({ favorites = false }: { favorites?: boolean }) {
     <C.Provider value={{ dist, selecting, picked, q, byFolder, edit: setEditing, toggle: (id) => setPicked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; }) }}>
       <DndContext sensors={sensors} collisionDetection={under} onDragStart={(e) => setDragging(e.active.data.current?.poi?.name ?? e.active.data.current?.cat?.name)} onDragCancel={() => setDragging(null)} onDragEnd={(e) => void drop(e).catch(report)}>
         <div className="sticky top-0 z-10 border-b border-line bg-panel px-2 pt-1 pb-2">
-          <input className="field" type="search" placeholder={favorites ? 'Find a favorite' : 'Search places'} aria-label={favorites ? 'Find a favorite' : 'Search my places and the map'} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input data-search="panel" className="field" type="search" placeholder={favorites ? 'Find a favorite' : 'Search places'} aria-label={favorites ? 'Find a favorite' : 'Search my places and the map'} value={q} onChange={(e) => setQ(e.target.value)} />
           {selecting ? (
             <div className="mt-1 flex items-center"><span className="num flex-1 pl-2 font-semibold">{picked.size} selected</span>
               <button className="icon-btn" aria-label="Move selected" disabled={!picked.size} onClick={() => setDialog('move')}><FolderInput size={20} /></button><button className="icon-btn text-rec" aria-label="Delete selected" disabled={!picked.size} onClick={() => void deletePois([...picked]).then((ok) => ok && stopSelecting())}><Trash2 size={20} /></button>

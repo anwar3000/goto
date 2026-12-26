@@ -23,7 +23,9 @@ interface UiState {
   found: Found[]; foundTitle: string; foundSel: string | null;
   /** The map is asking for a location: tapping it answers. */
   pick: { title: string; done: (p: LatLon | null) => void } | null;
-  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[] } | null;
+  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean } | null;
+  /** the search field of the folded screen during a drive */
+  navSearch: boolean;
   tracks: ShownTrack[]; stops: Stop[];
   replay: { trackId: string; t: number; playing: boolean; rate: 1 | 2 | 5 | 10 } | null;
   /** The place looked at while driving. */
@@ -35,7 +37,7 @@ interface UiState {
 }
 export const useUi = create<UiState>(() => ({
   prefs: load(), section: 'map', snap: 0, poiId: null, editPoi: null, tripId: null, stats: false, found: [], foundTitle: '', foundSel: null, pick: null,
-  routes: null, tracks: [], stops: [], replay: null, navSel: null, shared: null, follow: true, online: navigator.onLine,
+  routes: null, tracks: [], stops: [], replay: null, navSel: null, navSearch: false, shared: null, follow: true, online: navigator.onLine,
 }));
 export const ui = useUi.setState;
 export const setPrefs = (p: Partial<Prefs>) => {

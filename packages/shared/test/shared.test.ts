@@ -188,3 +188,18 @@ describe('sync rules', () => {
     expect(S.nextStamp(100, 50)).toBe(101);
   });
 });
+
+describe('choosing a route', () => {
+  const mk = (km: number, min: number, bend: number, x: Partial<S.Route> = {}): S.Route => { const points = Array.from({ length: 11 }, (_, i) => ({ lat: 8.5 + i * 0.01, lon: 76.9 + Math.sin(i / 10 * Math.PI) * bend })); return { provider: 'Valhalla', points, cum: S.cumulative(points), distance: km * 1000, duration: min * 60, steps: [], ...x }; };
+  const roads = (total: number, main: number, small: number, toll = 0) => ({ total: total * 1000, main: main * 1000, small: small * 1000, toll: toll * 1000 });
+  const lanes = mk(10, 20, 0, { roads: roads(10, 3, 5) }), highway = mk(13, 24, 0.03, { roads: roads(13, 12, 0.5) }), tolled = mk(12, 17, -0.03, { roads: roads(12, 12, 0, 6), toll: true });
+  const first = (c: Partial<S.RouteChoice>) => S.rankRoutes([lanes, highway, tolled], { ...S.NO_CHOICE, ...c })[0];
+  it('puts the best one first for what was asked', () => {
+    expect(first({})).toBe(tolled); expect(first({ avoidTolls: true })).toBe(lanes); expect(first({ avoidTolls: true, avoidNarrow: true })).toBe(highway); expect(first({ avoidTolls: true, prefer: 'wide' })).toBe(highway); expect(first({ prefer: 'wide' })).toBe(tolled);
+  });
+  it('does not guess about roads it knows nothing of', () => { const unknown = mk(9, 30, 0.01); expect(S.rankRoutes([unknown, highway], { ...S.NO_CHOICE, prefer: 'wide' })[0]).toBe(unknown); expect(S.rankRoutes([tolled, unknown], { ...S.NO_CHOICE, prefer: 'wide', avoidTolls: true })[0]).toBe(unknown); });
+  it('drops the same road offered twice', () => { expect(S.distinctRoutes([lanes, mk(10.02, 20.5, 0), highway, tolled, mk(20, 40, 0.09)])).toEqual([lanes, highway, tolled]); });
+  it('counts kinds of road', () => {
+    expect(S.roadFacts([{ length: 2, road_class: 'primary' }, { length: 1, road_class: 'residential' }, { length: 1, road_class: 'unclassified', lane_count: 1 }, { length: 1, road_class: 'unclassified', lane_count: 2 }, { length: 3, road_class: 'motorway', toll: true }])).toEqual({ total: 8000, main: 5000, small: 2000, toll: 3000 });
+  });
+});

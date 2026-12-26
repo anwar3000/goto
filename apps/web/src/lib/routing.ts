@@ -1,4 +1,4 @@
-import { bboxOf, cumulative, decodePolyline, instructionText, type LatLon, type Route, type RouteStep } from '@goto/shared';
+import { NO_CHOICE, bboxOf, cumulative, decodePolyline, distinctRoutes, encodePolyline, instructionText, rankRoutes, roadFacts, type LatLon, type Route, type RouteChoice, type RouteStep } from '@goto/shared';
 import { settings } from '../store/data.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -41,10 +41,15 @@ const osrm: Engine = {
 };
 
 const VT: Record<number, [string, string?]> = { 1: ['depart'], 4: ['arrive'], 5: ['arrive', 'right'], 6: ['arrive', 'left'], 8: ['continue'], 9: ['turn', 'slight right'], 10: ['turn', 'right'], 11: ['turn', 'sharp right'], 12: ['turn', 'uturn'], 13: ['turn', 'uturn'], 14: ['turn', 'sharp left'], 15: ['turn', 'left'], 16: ['turn', 'slight left'], 18: ['on ramp', 'right'], 19: ['on ramp', 'left'], 20: ['off ramp', 'right'], 21: ['off ramp', 'left'], 23: ['fork', 'right'], 24: ['fork', 'left'], 25: ['merge'], 26: ['roundabout'], 27: ['exit roundabout'] };
-const valhalla: Engine = {
-  async route(pts, alternatives) {
-    const b = (settings().endpoints?.valhalla || 'https://valhalla1.openstreetmap.de').replace(/\/+$/, '');
-    const j = await call(`${b}/route`, { method: 'POST', body: JSON.stringify({ locations: pts.map((p) => ({ lat: p.lat, lon: p.lon })), costing: 'auto', units: 'kilometers', alternates: alternatives && pts.length === 2 ? 2 : 0 }) });
+const vbase = () => (settings().endpoints?.valhalla || 'https://valhalla1.openstreetmap.de').replace(/\/+$/, '');
+/** The car profile takes any street that is quick. The lorry profile, told it is the size of a car, keeps to bigger roads. */
+const costing = (c: RouteChoice, big: boolean) => {
+  const tolls = c.avoidTolls ? { use_tolls: 0, toll_booth_penalty: 3600, toll_booth_cost: 60 } : {};
+  return big ? { costing: 'truck', costing_options: { truck: { height: 1.8, width: 1.9, length: 4.5, weight: 2.5, axle_load: 1.5, top_speed: 140, low_class_penalty: 200, service_penalty: 200, use_living_streets: 0, ...tolls } } }
+    : { costing: 'auto', costing_options: { auto: tolls } };
+};
+async function vroutes(pts: LatLon[], alternates: number, c: RouteChoice, big: boolean): Promise<Route[]> {
+    const j = await call(`${vbase()}/route`, { method: 'POST', body: JSON.stringify({ locations: pts.map((p) => ({ lat: p.lat, lon: p.lon })), ...costing(c, big), units: 'kilometers', alternates: pts.length === 2 ? alternates : 0 }) });
     return [j.trip, ...(j.alternates ?? []).map((a: any) => a.trip)].map((t: any) => {
       const points: LatLon[] = [], steps: RouteStep[] = [];
       t.legs.forEach((leg: any, li: number) => {
@@ -57,9 +62,11 @@ const valhalla: Engine = {
           steps.push({ at: cum[off + m.begin_shape_index], type: mid ? 'waypoint' : type, modifier, exit: m.roundabout_exit_count, road: m.street_names?.[0], text: mid ? `Stop ${li + 1} is here` : m.instruction.replace(/\.$/, '') });
         }
       });
-      return finish('Valhalla', points, t.summary.length * 1000, t.summary.time, steps);
+      return { ...finish('Valhalla', points, t.summary.length * 1000, t.summary.time, steps), toll: !!t.summary.has_toll };
     });
-  },
+  }
+const valhalla: Engine = {
+  route: (pts, alternatives) => vroutes(pts, alternatives ? 2 : 0, NO_CHOICE, false),
   async matrix(pts, from) {
     const b = (settings().endpoints?.valhalla || 'https://valhalla1.openstreetmap.de').replace(/\/+$/, ''), l = pts.map((p) => ({ lat: p.lat, lon: p.lon }));
     const j = await call(`${b}/sources_to_targets`, { method: 'POST', body: JSON.stringify({ sources: from === undefined ? l : [l[from]], targets: l, costing: 'auto' }) });
@@ -84,7 +91,47 @@ const graphhopper: Engine = {
 };
 const engine = (): Engine => ({ osrm, valhalla, graphhopper })[settings().routingProvider];
 
-export const getRoutes = (pts: LatLon[], alternatives = true) => engine().route(pts, alternatives);
+const choice = (): RouteChoice => settings().routeChoice ?? NO_CHOICE;
+const picky = (c: RouteChoice) => c.avoidTolls || c.avoidNarrow || c.prefer === 'wide';
+const bigger = (c: RouteChoice) => c.avoidNarrow || c.prefer === 'wide';
+
+/** One route, the way this driver likes them. For trips, and for finding the way again during a drive. */
+export async function getRoutes(pts: LatLon[], alternatives = true): Promise<Route[]> {
+  const c = choice();
+  if (!picky(c)) return engine().route(pts, alternatives);
+  try { return await vroutes(pts, 0, c, bigger(c)); } catch { return engine().route(pts, alternatives); }
+}
+/** Two or three ways to get there, best first. `ignored`: the choices could not be applied. */
+export async function planRoutes(pts: LatLon[]): Promise<{ routes: Route[]; ignored: boolean }> {
+  const c = choice(), s = settings();
+  if (!picky(c) && (s.routingProvider === 'graphhopper' || (s.routingProvider === 'osrm' && s.endpoints?.osrm))) return { routes: await engine().route(pts, true), ignored: false };
+  let found: Route[];
+  try { found = await vroutes(pts, 2, c, bigger(c)); } catch { return { routes: await engine().route(pts, true), ignored: picky(c) }; }
+  // The other profile adds a choice when there are few, and lets the two be compared when bigger roads are wanted.
+  if (bigger(c) || distinctRoutes(found).length < 3) { const more = await vroutes(pts, 0, c, !bigger(c)).catch(() => []); found = bigger(c) ? [found[0], ...more, ...found.slice(1)] : [...found, ...more]; }
+  let routes = distinctRoutes(found);
+  if (bigger(c)) routes = await withRoads(routes, 8000);
+  return { routes: rankRoutes(routes, c), ignored: false };
+}
+/** Adds what kinds of road each route uses. Asks one at a time, as the public service requests; a route it cannot answer for stays as it was. */
+export async function withRoads(routes: Route[], limit = 20000): Promise<Route[]> {
+  const until = Date.now() + limit, out = [...routes];
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i]; if (r.roads || r.provider !== 'Valhalla' || r.distance > 700000) continue;
+    try {
+      let f = roadFacts([]);
+      for (let a = 0; a < r.points.length - 1;) { // the service takes up to 200 km at a time
+        let b = a + 1; while (b < r.points.length - 1 && r.cum[b + 1] - r.cum[a] < 150000) b++;
+        const left = until - Date.now(); if (left < 200) throw new Error('late');
+        const q = await fetch(`${vbase()}/trace_attributes`, { method: 'POST', signal: AbortSignal.timeout(left), body: JSON.stringify({ encoded_polyline: encodePolyline(r.points.slice(a, b + 1), 6), costing: 'auto', shape_match: 'walk_or_snap', units: 'kilometers', filters: { action: 'include', attributes: ['edge.length', 'edge.road_class', 'edge.lane_count', 'edge.use', 'edge.toll'] } }) });
+        if (!q.ok) throw new Error(String(q.status));
+        f = roadFacts((await q.json()).edges ?? [], f); a = b;
+      }
+      if (Math.abs(f.total - r.distance) < r.distance * 0.1 + 200) out[i] = { ...r, roads: f }; // matched to other roads: say nothing
+    } catch { /* the route is good without it */ }
+  }
+  return out;
+}
 export const getMatrix = (pts: LatLon[]) => engine().matrix(pts);
 
 const cache = new Map<string, number | null>();

@@ -75,7 +75,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
     <div className="relative">
       <form className="flex items-center rounded-xl bg-panel shadow-[0_1px_4px_rgb(0_0_0/.28)]" role="search" onSubmit={(e) => { e.preventDefault(); if (direct) { const t = q; close(); void takeLocation(t).catch(report); } else if (res.length) { const t = q; close(); showFound(res, t); } }}>
         {open ? <button type="button" className="icon-btn" aria-label="Close search" onClick={close}><ArrowLeft size={21} /></button> : <span className="flex size-11 shrink-0 items-center justify-center text-muted"><SearchIcon size={20} /></span>}
-        <input ref={input} className="h-12 min-w-0 flex-1 bg-transparent pt-0.5 outline-none placeholder:text-muted" placeholder="Search or paste a map link" aria-label="Search or paste a map link" value={q} onFocus={() => setOpen(true)} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" autoComplete="off" />
+        <input ref={input} data-search="map" className="h-12 min-w-0 flex-1 bg-transparent pt-0.5 outline-none placeholder:text-muted" placeholder="Search or paste a map link" aria-label="Search or paste a map link" value={q} onFocus={() => setOpen(true)} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" autoComplete="off" />
         {q ? <button type="button" className="icon-btn" aria-label="Clear" onClick={() => { setQ(''); input.current?.focus(); }}><X size={20} /></button> : children}
       </form>
       {open && (

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { fakes } from './fakes.ts';
+import { fakeValhalla, fakes } from './fakes.ts';
 
 const isFold = () => test.info().project.name === 'fold';
 const tab = (p: Page, n: string) => p.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: n });
@@ -278,8 +278,45 @@ test('search in the left panel, with photos', async ({ page }) => {
 test('searching while driving', async ({ page }) => {
   await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 }); if (!isFold()) await page.setViewportSize({ width: 749, height: 800 });
   await search(page).fill('Airport'); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click(); await page.getByRole('button', { name: 'Start navigation' }).click();
-  const near = page.getByRole('region', { name: 'Nearby places' }); if (isFold()) await near.getByRole('button', { name: 'Search for a place' }).click();
+  const near = page.getByRole('region', { name: 'Nearby places' }); await page.getByRole('button', { name: 'Search for a place' }).click(); await expect(near.getByLabel('Search for a place to go')).toBeFocused();
   await near.getByLabel('Search for a place to go').fill('Temple'); await near.getByRole('button', { name: /Temple Junction/ }).click(); await expect(near.getByRole('button', { name: 'Go here' })).toBeVisible(); await near.getByRole('button', { name: 'View photos' }).click(); await expect(near.getByRole('button', { name: 'Photo 2 of 2' })).toBeVisible(); await page.waitForTimeout(700); await shot(page, 'drivesearch');
   await near.getByRole('button', { name: 'Clear search' }).click(); await near.getByLabel('Places to show').selectOption('hotel'); await expect(near).toContainText('Hotel One'); // back to browsing by kind
   await near.getByLabel('Search for a place to go').fill('8.53, 76.94'); await near.getByRole('button', { name: /Selected spot/ }).click(); await near.getByRole('button', { name: 'Go here' }).click(); await expect(page.getByText('Now going to Selected spot')).toBeVisible();
+});
+
+test('choosing a route: up to three, by speed, width of road and tolls, also during a drive', async ({ page }) => {
+  const asked = await fakeValhalla(page); if (!isFold()) await page.setViewportSize({ width: 749, height: 800 });
+  await addHere(page, 'Airport', 8.6, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 });
+  await page.getByRole('button', { name: 'Search for a place' }).click(); await expect(page.locator('input:focus')).toHaveAttribute('data-search', isFold() ? 'map' : 'panel'); await page.keyboard.type('Airport');
+  await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click();
+  const list = page.getByRole('radiogroup', { name: 'Routes' }), one = list.getByRole('radio').first(); await expect(list.getByRole('radio')).toHaveCount(3);
+  await expect(one).toContainText('Toll Bypass'); await expect(one).toContainText(', tolls'); await expect(one).toBeChecked(); await expect(one).toContainText('95% main roads'); await page.waitForTimeout(700); await shot(page, 'choices'); if (!isFold()) expect(await page.getByLabel('Side panel', { exact: true }).evaluate((n) => [...n.querySelectorAll('button')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))).toEqual([]);
+  await page.getByRole('switch', { name: 'Avoid tolls' }).click(); await expect(one).toContainText('Temple Lane'); await expect(list).not.toContainText('Toll Bypass');
+  await page.getByRole('switch', { name: 'Avoid narrow roads' }).click(); await expect(one).toContainText('NH 66'); await expect(one).toContainText('no tolls'); await expect(list.getByRole('radio', { name: /Temple Lane/ })).toContainText('5.4 km small roads');
+  await page.getByRole('switch', { name: 'Avoid narrow roads' }).click(); await expect(one).toContainText('Temple Lane'); await page.getByRole('radio', { name: 'Wider roads' }).click(); await expect(one).toContainText('NH 66'); await page.waitForTimeout(700); await shot(page, 'wider');
+  expect((await recs(page, 'settings'))[0].routeChoice).toEqual({ prefer: 'wide', avoidTolls: true, avoidNarrow: false });
+  await list.getByRole('radio', { name: /Temple Lane/ }).click(); await page.getByRole('button', { name: 'Start navigation' }).click(); // the driver's own pick wins
+  const bar = page.getByRole('region', { name: 'Navigation' }); await expect(bar).toBeVisible(); await expect(bar).toContainText('8.6 km'); await page.waitForTimeout(700); await shot(page, 'bar');
+  await page.getByRole('button', { name: 'Mute voice' }).click(); await expect(page.getByRole('button', { name: 'Turn on voice' })).toBeVisible(); expect((await recs(page, 'settings'))[0].voice).toBe(false);
+  await page.getByRole('button', { name: 'Other routes' }).click(); await expect(one).toContainText('NH 66'); await expect(bar).toBeVisible(); await page.waitForTimeout(700); await shot(page, 'others'); await page.getByRole('button', { name: 'Use this route' }).click(); await expect(list).toBeHidden(); await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  expect(await recs(page, 'nav')).toHaveLength(1); // still one drive
+  const n = asked.length; await drive(page, Array.from({ length: 6 }, (_, i) => [8.53 + i * 0.0003, 76.92]), 200); await expect.poll(() => asked.length).toBeGreaterThan(n); expect(asked.at(-1)).toMatchObject({ costing: 'truck', costing_options: { truck: { use_tolls: 0 } } }); // a new way keeps to what was asked
+  await page.getByRole('button', { name: 'Stop', exact: true }).click(); await expect(bar).toBeHidden();
+});
+
+test('route choices when the service that knows them is down', async ({ page }) => {
+  await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 });
+  await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click(); await page.getByRole('switch', { name: 'Avoid tolls' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'could not be applied' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Start navigation' })).toBeEnabled();
+});
+
+/** Asks the real services, to see what they answer. Not part of the normal run. */
+test('live routes', async ({ page }) => {
+  test.skip(!process.env.LIVE || isFold(), 'only on request'); await page.unrouteAll();
+  for (const [from, name, lat, lon] of [[[8.552, 76.88], 'Sreekaryam', 8.548, 76.94], [[8.4875, 76.952], 'Kochi', 9.9816, 76.2999]] as const) {
+    await addHere(page, name, lat, lon); await page.context().setGeolocation({ latitude: from[0], longitude: from[1], accuracy: 5 }); await page.waitForTimeout(400);
+    await tab(page, 'Places').click(); await page.getByRole('button', { name: new RegExp(`^${name}`) }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click();
+    const list = page.getByRole('radiogroup', { name: 'Routes' }), say = async (what: string) => { await expect(list).toHaveAttribute('aria-busy', /false|undefined/).catch(() => {}); await page.waitForTimeout(9000); for (const t of await list.getByRole('radio').allInnerTexts()) console.log(`live route to ${name}, ${what}: ${t.replace(/\n/g, ' | ')}`); };
+    await expect(list).toBeVisible({ timeout: 25000 }); await say('fastest'); await page.getByRole('switch', { name: 'Avoid narrow roads' }).click(); await say('avoiding narrow'); await page.getByRole('switch', { name: 'Avoid narrow roads' }).click(); await page.waitForTimeout(3000); await page.getByRole('switch', { name: 'Avoid tolls' }).click(); await say('avoiding tolls'); await page.getByRole('switch', { name: 'Avoid tolls' }).click(); await page.waitForTimeout(3000); await page.getByRole('button', { name: 'Close route' }).click();
+  }
 });

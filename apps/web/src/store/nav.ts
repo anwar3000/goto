@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { formatDistance, haversine, routeProgress, type LatLon, type NavHistory, type Progress, type Route, type TrackPoint } from '@goto/shared';
 import { isNative, native } from '../lib/native.ts';
 import { onFix, useLoc } from '../lib/location.ts';
-import { getRoutes } from '../lib/routing.ts';
+import { getRoutes, planRoutes, withRoads } from '../lib/routing.ts';
 import { startRecording, useRec } from '../lib/recorder.ts';
 import { patch, save, settings } from './data.ts';
 import { toast, ui, useUi } from './ui.ts';
@@ -27,8 +27,29 @@ async function awake(on: boolean) {
 export async function planDrive(to: Dest, via: (LatLon & { name: string })[] = [], from?: LatLon): Promise<void> {
   const start = from ?? useLoc.getState().fix;
   if (!start) throw new Error('Waiting for your GPS position. Try again when the blue dot appears.');
-  const routes = await getRoutes([start, ...via, to]);
-  ui({ routes: { routes, sel: 0, to, via }, poiId: null, found: [], snap: 1, follow: false });
+  const { routes, ignored } = await planRoutes([start, ...via, to]);
+  ui({ routes: { routes, sel: 0, to, via, from, ignored }, poiId: null, found: [], snap: 1, follow: false });
+  if (routes.every((r) => r.roads)) return;
+  const more = await withRoads(routes), now = useUi.getState().routes; // the routes show at once, what they are like follows
+  if (now?.routes === routes) ui({ routes: { ...now, routes: more } });
+}
+/** The same trip again, after changing what kind of route is wanted. The old routes stay in view until then. */
+export async function replan(): Promise<void> {
+  const r = useUi.getState().routes; if (!r) return;
+  ui({ routes: { ...r, busy: true } });
+  try { await planDrive(r.to, r.via, r.from); } catch (e) { const now = useUi.getState().routes; if (now) ui({ routes: { ...now, busy: false } }); throw e; }
+}
+/** Other ways to the same place, during a drive. Guidance goes on along the old one until another is chosen. */
+export async function otherRoutes(): Promise<void> {
+  const { route, to, via, progress } = useNav.getState();
+  if (route && to) await planDrive(to, via.filter((v) => routeProgress(route, v).along > (progress?.along ?? 0)));
+}
+export function takeRoute(): void {
+  const r = useUi.getState().routes; if (!r) return;
+  strayed = 0; spoken = '';
+  useNav.setState({ route: r.routes[r.sel], to: r.to, via: r.via, progress: null, arrived: false });
+  ui({ routes: null, snap: 0, section: 'map', follow: true });
+  const f = useLoc.getState().fix; if (f) step(f);
 }
 
 export async function startDrive(record: boolean): Promise<void> {
@@ -54,7 +75,7 @@ export function stopDrive(arrived = false) {
   void awake(false);
   if (n.historyId) void patch('nav', n.historyId, { endedAt: Date.now(), arrived });
   useNav.setState({ route: null, to: null, via: [], progress: null, arrived: false });
-  ui({ navSel: null, shared: null, found: [], foundSel: null });
+  ui({ navSel: null, navSearch: false, routes: null, shared: null, found: [], foundSel: null });
 }
 
 /** Takes navigation up again where it was stopped. */
@@ -127,4 +148,11 @@ async function reroute(p: TrackPoint, to: Dest) {
     const [r] = await getRoutes([p, ...left, to], false);
     if (useNav.getState().route) { strayed = 0; spoken = ''; useNav.setState({ route: r, via: left, progress: null }); say('New route.'); step(useLoc.getState().fix ?? p); }
   } catch { toast('You left the route and a new one could not be loaded. Still showing the old route.', 'error'); } finally { useNav.setState({ rerouting: false }); }
+}
+
+/** No question asked, since the driver may be moving; a mistaken tap is undone from the message. */
+export function stopNavigation() {
+  const arrived = useNav.getState().arrived;
+  stopDrive(arrived);
+  toast(`Navigation stopped.${useRec.getState().trackId ? ' Your journey is still being recorded.' : ''}`, 'info', arrived ? undefined : { label: 'Resume', run: resumeDrive });
 }

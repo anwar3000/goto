@@ -1,3 +1,4 @@
+import type { RoadFacts } from './roads.ts';
 import type { LatLon } from './types.ts';
 import { haversine, projectToSegment } from './geo.ts';
 
@@ -19,6 +20,10 @@ export interface Route {
   duration: number;
   steps: RouteStep[];
   summary?: string;
+  /** passes a toll, when the routing service says */
+  toll?: boolean;
+  /** metres by kind of road, once looked up */
+  roads?: RoadFacts;
 }
 
 export function cumulative(points: LatLon[]): number[] {

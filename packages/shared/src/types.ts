@@ -115,6 +115,8 @@ export interface NavHistory extends LatLon {
   id: string; name: string; poiId?: string; startedAt: number; endedAt?: number; distance?: number; arrived?: boolean;
 }
 
+export interface RouteChoice { prefer: 'fastest' | 'wide'; avoidTolls: boolean; avoidNarrow: boolean }
+
 export interface Settings {
   id: 'settings';
   units: 'km' | 'mi';
@@ -126,6 +128,8 @@ export interface Settings {
   endpoints?: { osrm?: string; valhalla?: string; graphhopper?: string; photon?: string; nominatim?: string; overpass?: string };
   /** Keys the user typed in. Stored on their devices and their own server only. */
   keys?: { google?: string; graphhopper?: string };
+  /** What a good route is for this driver. Used for planning and whenever the route is worked out again. */
+  routeChoice?: RouteChoice;
   /** Look up street addresses for stops (sends each stop's coordinates to the address service). */
   lookupAddresses: boolean;
   /** Show Google's photos of places. Off until the user turns it on, because Google may charge for them. */
