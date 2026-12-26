@@ -54,8 +54,8 @@ function SyncBadge() {
   return <button className="icon-btn relative" aria-label={label} onClick={() => { toast(label, 'info'); if (!s.account) go('settings'); }}>{ok ? <Cloud size={21} /> : <CloudOff size={21} className="text-muted" />}{s.account && <span className={`absolute right-1.5 bottom-2 size-2.5 rounded-full border-2 border-panel ${ok ? (left ? 'bg-warn' : 'bg-go') : 'bg-rec'}`} />}</button>;
 }
 function RecBadge() {
-  const { on, trackId } = useRec();
-  return on ? <button className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-panel px-3 pt-0.5 text-sm font-bold shadow-md" onClick={() => go('history')}><span className={`size-3 rounded-full ${trackId ? 'bg-rec' : 'border-2 border-rec'}`} />{trackId ? 'Recording' : 'Ready to record'}</button> : null;
+  const { on, trackId } = useRec(), auto = useUi((s) => s.prefs.autoRecord);
+  return trackId || (on && !auto) ? <button className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-panel px-3 pt-0.5 text-sm font-bold shadow-md" onClick={() => go('history')}><span className={`size-3 rounded-full ${trackId ? 'bg-rec' : 'border-2 border-rec'}`} />{trackId ? 'Recording' : 'Ready to record'}</button> : null;
 }
 
 function MapButtons() {

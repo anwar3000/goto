@@ -16,11 +16,12 @@ wait_for 'Add place'; echo "ok: the app opens"
 page 'JSON.stringify({w:innerWidth,h:innerHeight,top:getComputedStyle(document.documentElement).getPropertyValue("--safe-area-inset-top"),canvas:document.querySelector("canvas")?.clientHeight,me:!!document.querySelector(".me"),fits:document.documentElement.scrollWidth<=innerWidth})'
 [ "$(q "SELECT count(*) FROM records WHERE type='category'")" -ge 8 ]; echo "ok: the page stores into SQLite through the plugin"
 
-# Through the real buttons: History, then the recording switch
-page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record my journeys'
-page 'document.querySelector("[role=switch]").click()'; sleep 4
-adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: the switch starts the recording service"
- sleep 8; adb shell input keyevent KEYCODE_HOME; sleep 1
+# Nothing is pressed: recording is on by default and waits for movement
+for _ in $(seq 10); do adb shell dumpsys activity services $P | grep -q 'isForeground=true' && break; sleep 2; done
+adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: automatic recording is on by default"
+[ "$(q "SELECT count(*) FROM records WHERE type='track'")" = 0 ]; echo "ok: no journey while standing still"
+page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record automatically'
+adb emu geo fix 76.9000 8.5000; sleep 8; adb shell input keyevent KEYCODE_HOME; sleep 1
 adb shell am kill $P || true # as the system would for memory; a foreground service must survive it
 for i in $(seq 1 50); do adb emu geo fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 8.5+$i*0.0003}")" >/dev/null; sleep 1; done
 adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: still recording in the background"
@@ -29,8 +30,10 @@ n=$(q "SELECT count(*) FROM points"); echo "points: $n"; [ "$n" -ge 20 ]
 adb shell am start-foreground-service -n $P/.TrackService -a add; sleep 2
 [ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Important Location%'")" = 1 ]; echo "ok: Add place from the notification"
 adb shell am start -W -n $P/.MainActivity; wait_for 'Recording since'; echo "ok: the app shows the journey in progress"
-page 'document.querySelector("[role=switch]").click()'; wait_for 'Stop recording journeys'; page '[...document.querySelectorAll("dialog button")].find((b)=>b.innerText=="Stop recording").click()'; sleep 4
+page 'document.querySelector("[role=switch]").click()'; wait_for 'Stop automatic recording'; page '[...document.querySelectorAll("dialog button")].find((b)=>b.innerText=="Stop recording").click()'; sleep 4
 [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%\\\"endedAt\\\":1%'")" = 1 ]; echo "ok: the journey is closed"
+! adb shell dumpsys activity services $P | grep -q 'isForeground=true'; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; wait_for 'Add place'; sleep 5
+! adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: turned off, it stays off after a restart"
 
 for _ in $(seq 20); do [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%\\\"status\\\":\\\"done\\\"%'")" = 1 ] && break; sleep 2; done
 q "SELECT data FROM records WHERE type='track'"

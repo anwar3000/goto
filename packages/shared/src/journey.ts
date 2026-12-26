@@ -113,6 +113,9 @@ export function visitsOf(place: LatLon & { id: string }, stops: Stop[], radius =
     .map((s) => ({ arriveAt: s.arriveAt, departAt: s.departAt, tzOffset: s.tzOffset, stopId: s.id }));
 }
 
+/** On foot or not, from the usual and the highest speed. Slow traffic still has quicker moments. */
+export const onFoot = (t: { distance: number; movingMs: number; maxSpeed: number }) => t.movingMs > 0 && t.distance / (t.movingMs / 1000) < 2.5 && t.maxSpeed < 4.5;
+
 export const emptyTrackStats = { distance: 0, movingMs: 0, maxSpeed: 0, pointCount: 0 };
 
 export function finishTrack(track: Track, points: TrackPoint[]): Track {
@@ -148,6 +151,7 @@ export class Segmenter {
   private anchor: LatLon | null = null;
   private anchorT = 0;
   active: boolean;
+  setSplit(ms: number) { this.splitMs = ms; }
   constructor(private splitMs: number, active = false, private radius = 100) { this.active = active; }
 
   feed(p: TrackPoint): 'start' | 'record' | 'end' | 'idle' {

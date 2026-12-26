@@ -10,6 +10,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.TriggerEvent;
+import android.hardware.TriggerEventListener;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -18,11 +22,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
+import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.TimeZone;
 import java.util.UUID;
@@ -32,16 +39,21 @@ import org.json.JSONObject;
 
 /**
  * Records journeys while the screen is off or the app is closed. Runs only after the user turned recording on, and
- * always shows a notification. Every reading goes straight to the database, so a dead battery loses nothing.
+ * always shows a notification. While nothing moves, GPS is off and the phone's motion sensor wakes it.
+ * Every reading goes straight to the database, so a dead battery loses nothing.
  */
 public final class TrackService extends Service implements LocationListener {
     static final String START = "start", STOP = "stop", ADD = "add";
     private static final String CHANNEL = "recording", TAG = "GoTo";
-    private static final long SYNC_EVERY = 5 * 60000L, RESUME_WITHIN = 30 * 60000L;
+    private static final long SYNC_EVERY = 5 * 60000L, RESUME_WITHIN = 30 * 60000L, AWAKE = 3 * 60000L, BEFORE = 5 * 60000L;
 
     interface Listener { void onFix(Fix f); void onTrack(String trackId, String ended); }
     static volatile Listener listener;
     static volatile boolean running;
+    private static volatile boolean shown;
+    private static volatile TrackService self;
+    /** On screen the position must stay live, so there is no sleeping then. */
+    static void visible(boolean on) { shown = on; TrackService s = self; if (s != null) s.work.post(s::wake); }
 
     private HandlerThread thread;
     private Handler work;
@@ -50,7 +62,27 @@ public final class TrackService extends Service implements LocationListener {
     private GotoDb db;
     private Fix last;
     private String trackId;
-    private long interval = -1, baseInterval = 1000;
+    private long interval = -1, baseInterval = 1000, awakeUntil;
+    private boolean asleep;
+    private SensorManager sensors;
+    private Sensor motion;
+    /** Readings from before a journey was recognized, so its first steps are not lost. */
+    private final ArrayDeque<Fix> before = new ArrayDeque<>();
+    private Location rested;
+    private PowerManager.WakeLock awake;
+    private final TriggerEventListener moved = new TriggerEventListener() {
+        @Override public void onTrigger(TriggerEvent e) {
+            awake.acquire(10000); // until GPS keeps the phone awake itself
+            work.post(TrackService.this::wake);
+        }
+    };
+    /** Rough positions from phone masts and Wi-Fi, a second way to notice that the phone went somewhere. */
+    private final LocationListener rough = new LocationListener() {
+        @Override public void onLocationChanged(@NonNull Location l) { if (rested == null) rested = l; else if (rested.distanceTo(l) > Math.max(200, 2 * (l.getAccuracy() + rested.getAccuracy()))) wake(); }
+        @Override public void onProviderEnabled(@NonNull String p) {}
+        @Override public void onProviderDisabled(@NonNull String p) {}
+        @SuppressWarnings("deprecation") @Override public void onStatusChanged(String p, int s, Bundle b) {}
+    };
 
     @Override public void onCreate() {
         super.onCreate();
@@ -58,6 +90,8 @@ public final class TrackService extends Service implements LocationListener {
         gps = (LocationManager) getSystemService(LOCATION_SERVICE);
         thread = new HandlerThread("goto-recorder"); thread.start();
         work = new Handler(thread.getLooper());
+        sensors = getSystemService(SensorManager.class); awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "goto:wake"); awake.setReferenceCounted(false); motion = sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
+        self = this;
         NotificationChannel c = new NotificationChannel(CHANNEL, "Journey recording", NotificationManager.IMPORTANCE_LOW);
         c.setDescription("Shown while GoTo records your journeys"); c.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(c);
@@ -91,9 +125,31 @@ public final class TrackService extends Service implements LocationListener {
             seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), immediately || trackId != null);
             work.postDelayed(this::syncLoop, 60000);
         } else if (immediately && !seg.isActive()) seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), true);
-        listen(baseInterval);
+        seg.setSplit(Prefs.of(this).getLong("splitMs", 30 * 60000L));
+        wake();
         tell(null);
     }
+
+    /** Looks for movement at full rate for a few minutes. */
+    private void wake() {
+        if (!running) return;
+        if (asleep) { asleep = false; sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); }
+        awakeUntil = SystemClock.elapsedRealtime() + AWAKE;
+        listen(baseInterval);
+        settle();
+    }
+    /** Nothing going on and nobody looking: GPS off until the motion sensor, or a rough position elsewhere, says otherwise. */
+    private void settle() {
+        work.removeCallbacks(check);
+        if (!running || asleep || shown || seg.isActive()) return;
+        long left = awakeUntil - SystemClock.elapsedRealtime();
+        if (left > 0) { work.postDelayed(check, left); return; }
+        if (motion == null || !sensors.requestTriggerSensor(moved, motion)) { listen(15000); return; } // no such sensor: keep looking, less often
+        asleep = true; interval = -1; rested = null; gps.removeUpdates(this);
+        try { if (gps.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) gps.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 120000, 0, rough, thread.getLooper()); }
+        catch (SecurityException | IllegalArgumentException e) { Log.w(TAG, "no rough position", e); }
+    }
+    private final Runnable check = this::settle;
 
     /** Full rate on the move; slower when parked; slowest while waiting for the next journey. */
     private void listen(long ms) {
@@ -108,16 +164,28 @@ public final class TrackService extends Service implements LocationListener {
         Fix f = new Fix(l);
         Listener on = listener;
         if (on != null) on.onFix(f);
+        boolean waiting = !seg.isActive();
+        if (waiting && f.acc != null && f.acc > 35) { last = f; return; } // indoors a weak position wanders: not a journey
+        if (waiting) { before.add(f); while (f.t - before.peek().t > BEFORE) before.poll(); }
         try {
             switch (seg.feed(f.t, f.lat, f.lon, f.acc)) {
-                case START: open(last != null && f.t - last.t < 120000 ? last : f); db.addPoint(trackId, f); break;
+                case START: start(); break;
                 case RECORD: if (trackId == null) open(f); else db.addPoint(trackId, f); break;
-                case END: close(); break;
+                case END: close(); if (!Prefs.auto(this)) { Prefs.of(this).edit().putBoolean("tracking", false).apply(); finish(); tell(null); return; } awakeUntil = 0; break;
                 default:
             }
         } catch (RuntimeException | JSONException e) { Log.e(TAG, "a reading could not be stored", e); }
         last = f;
-        listen(!seg.isActive() ? 10000 : seg.stillFor(f.t) > 180000 ? 10000 : baseInterval);
+        if (seg.isActive()) listen(seg.stillFor(f.t) > 180000 && !shown ? 10000 : baseInterval);
+        else settle();
+    }
+    /** Opens a journey with the readings since the phone left the spot where it lay. */
+    private void start() throws JSONException {
+        Fix rest = before.peek(), from = rest;
+        for (Fix b : before) if (JourneySegmenter.distance(rest.lat, rest.lon, b.lat, b.lon) < 30) from = b;
+        open(from);
+        for (Fix b : before) if (b.t > from.t) db.addPoint(trackId, b);
+        before.clear();
     }
     @Override public void onProviderEnabled(@NonNull String p) {}
     @Override public void onProviderDisabled(@NonNull String p) {}
@@ -148,6 +216,7 @@ public final class TrackService extends Service implements LocationListener {
     }
 
     private void finish() {
+        work.removeCallbacks(check); if (asleep) { asleep = false; sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); }
         gps.removeUpdates(this); interval = -1;
         try { if (trackId != null) close(); } catch (JSONException e) { Log.w(TAG, "journey will be finished when the app opens", e); }
         running = false;
@@ -182,12 +251,12 @@ public final class TrackService extends Service implements LocationListener {
         PendingIntent add = PendingIntent.getForegroundService(this, 1, new Intent(this, TrackService.class).setAction(ADD), f);
         return new NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_goto).setColor(0xFF00603F)
             .setContentTitle(trackId != null ? "Recording your journey" : "Ready to record")
-            .setContentText(note != null ? note : trackId != null ? "Saved on this phone as you drive" : "Starts by itself when you move")
+            .setContentText(note != null ? note : trackId != null ? "Saved on this phone as you go" : "Starts by itself when you move")
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(app).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, "Add place", add).build();
     }
 
-    @Override public void onDestroy() { gps.removeUpdates(this); running = false; thread.quitSafely(); super.onDestroy(); }
+    @Override public void onDestroy() { self = null; if (motion != null) sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); gps.removeUpdates(this); running = false; thread.quitSafely(); super.onDestroy(); }
     @Override public IBinder onBind(Intent i) { return null; }
 }

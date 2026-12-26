@@ -13,7 +13,7 @@ export interface GotoNative {
   requestBackground(): Promise<{ granted: boolean }>;
   startLocation(): Promise<void>;
   stopLocation(): Promise<void>;
-  startTracking(o: { immediately: boolean; splitMinutes: number; intervalMs: number }): Promise<TrackingStatus>;
+  startTracking(o: { auto: boolean; immediately: boolean; splitMinutes: number; intervalMs: number }): Promise<TrackingStatus>;
   stopTracking(): Promise<TrackingStatus>;
   trackingStatus(): Promise<TrackingStatus>;
   batterySettings(): Promise<void>;

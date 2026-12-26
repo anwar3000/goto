@@ -310,6 +310,15 @@ test('route choices when the service that knows them is down', async ({ page }) 
   await expect(page.getByRole('alert').filter({ hasText: 'could not be applied' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Start navigation' })).toBeEnabled();
 });
 
+test('recording by itself, without navigation', async ({ page }) => {
+  await tab(page, 'Settings').click(); const sw = page.getByRole('switch', { name: /Record automatically/ }); await expect(sw).not.toBeChecked(); await sw.click(); await expect(sw).toBeChecked(); await page.waitForTimeout(300); await shot(page, 'autorecord'); await tab(page, 'Map').click();
+  await drive(page, [[8.5241, 76.93661], [8.5245, 76.9366], [8.5255, 76.9366], [8.5265, 76.9366], [8.5275, 76.9366]], 250); await expect(page.getByRole('button', { name: 'Recording' })).toBeVisible();
+  await tab(page, 'History').click(); await expand(page); await page.getByRole('button', { name: 'Finish this journey now' }).click(); await expect(page.getByText('Journey finished and saved')).toBeVisible();
+  await expect.poll(async () => (await recs(page, 'track')).map((t) => t.status)).toEqual(['done']); await page.reload(); await expect(page.getByLabel('GPS good')).toBeVisible();
+  await drive(page, [[8.5277, 76.9366], [8.5295, 76.9366], [8.531, 76.9366]], 300); await expect(page.getByRole('button', { name: 'Recording' })).toBeVisible(); // still on after opening again, and ready for the next one
+  await tab(page, 'History').click(); await expand(page); await sw.click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await expect(sw).not.toBeChecked(); await expect.poll(async () => (await recs(page, 'track')).map((t) => t.status)).toEqual(['done', 'done']);
+});
+
 /** Asks the real services, to see what they answer. Not part of the normal run. */
 test('live routes', async ({ page }) => {
   test.skip(!process.env.LIVE || isFold(), 'only on request'); await page.unrouteAll();

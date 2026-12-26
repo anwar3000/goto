@@ -61,10 +61,10 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
 
     @Override public void load() {
         gps = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
-        TrackService.listener = this;
+        TrackService.listener = this; TrackService.visible(true);
         take(getActivity().getIntent());
     }
-    @Override protected void handleOnDestroy() { if (TrackService.listener == this) TrackService.listener = null; listen(false); if (tts != null) tts.shutdown(); disk.shutdown(); net.shutdown(); }
+    @Override protected void handleOnDestroy() { if (TrackService.listener == this) TrackService.listener = null; TrackService.visible(false); listen(false); if (tts != null) tts.shutdown(); disk.shutdown(); net.shutdown(); }
 
     // ---- storage ----
     @PluginMethod public void dbExec(PluginCall c) { on(disk, c, () -> { GotoDb.get(getContext()).run(c.getArray("statements")); c.resolve(); }); }
@@ -113,9 +113,9 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
             listening = true;
         } catch (SecurityException | IllegalArgumentException e) { android.util.Log.w("GoTo", "no location provider", e); }
     }
-    @Override protected void handleOnResume() { if (wanted) listen(true); }
+    @Override protected void handleOnResume() { TrackService.visible(true); if (wanted) listen(true); }
     /** In the background only the recording service, with its notification, may use GPS. */
-    @Override protected void handleOnPause() { listen(false); }
+    @Override protected void handleOnPause() { TrackService.visible(false); listen(false); }
     @Override public void onLocationChanged(@NonNull Location l) { if (!TrackService.running) notifyListeners("location", new Fix(l).json()); }
     @Override public void onProviderEnabled(@NonNull String p) {}
     @Override public void onProviderDisabled(@NonNull String p) {}
@@ -131,7 +131,7 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
     }
     /** Recording works without the notification permission too; Android then lists it under active apps instead. */
     @PermissionCallback private void begin(PluginCall c) {
-        Prefs.of(getContext()).edit().putBoolean("tracking", true).putLong("splitMs", c.getInt("splitMinutes", 30) * 60000L).putLong("intervalMs", c.getInt("intervalMs", 1000)).apply();
+        Prefs.of(getContext()).edit().putBoolean("tracking", true).putBoolean("auto", c.getBoolean("auto", true)).putLong("splitMs", c.getInt("splitMinutes", 30) * 60000L).putLong("intervalMs", c.getInt("intervalMs", 1000)).apply();
         ContextCompat.startForegroundService(getContext(), new Intent(getContext(), TrackService.class).setAction(TrackService.START).putExtra("immediately", c.getBoolean("immediately", false)));
         trackingStatus(c);
     }

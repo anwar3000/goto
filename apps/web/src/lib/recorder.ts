@@ -2,8 +2,9 @@ import { create } from 'zustand';
 import { emptyTrackStats, linkStops, processTrack, Segmenter, type Stop, type Track, type TrackPoint } from '@goto/shared';
 import { db } from './db/index.ts';
 import { isNative, native } from './native.ts';
-import { onFix, startLocation } from './location.ts';
+import { onFix, startLocation, useLoc } from './location.ts';
 import { loadAll, save, saveMany, settings, useData } from '../store/data.ts';
+import { setPrefs, toast, useUi } from '../store/ui.ts';
 import { queueLookups } from './places.ts';
 
 /** Recording is on or off; while on, journeys begin and end by themselves. */
@@ -41,19 +42,20 @@ export async function feedWeb(p: TrackPoint): Promise<void> {
     await db().addPoints(trackId, [p], false);
     useRec.setState({ points: [...points, p] });
   }
-  if (ev === 'end') await finish();
+  if (ev === 'end') { await finish(); if (!auto()) void stopRecording(); }
 }
 
+const auto = () => useUi.getState().prefs.autoRecord;
 /** immediately: start a journey now instead of waiting for movement. */
 export async function startRecording(immediately = false): Promise<void> {
   await startLocation();
   const { splitMinutes } = settings();
   if (isNative) {
-    const s = await native.startTracking({ immediately, splitMinutes, intervalMs: 1000 });
+    const s = await native.startTracking({ auto: auto(), immediately, splitMinutes, intervalMs: 1000 });
     useRec.setState({ on: s.on, trackId: s.trackId });
     return;
   }
-  if (useRec.getState().on) return;
+  if (useRec.getState().on) { seg?.setSplit(splitMinutes * 60000); if (immediately && !useRec.getState().trackId) seg = new Segmenter(splitMinutes * 60000, true); return; }
   seg = new Segmenter(splitMinutes * 60000, immediately); before = null;
   off = onFix((p) => void serial(() => feedWeb(p)));
   useRec.setState({ on: true });
@@ -65,6 +67,17 @@ export async function stopRecording(): Promise<void> {
   useRec.setState({ on: false });
   await db().setKv('recorderOn', undefined);
   await serial(finish);
+}
+
+/** The user's choice in Settings and History. */
+export async function setAutoRecord(on: boolean): Promise<void> { setPrefs({ autoRecord: on, autoTold: true }); await (on ? startRecording() : stopRecording()); }
+/** Ends the journey now instead of after standing still, and stays ready for the next one. */
+export async function finishJourney(): Promise<void> { await stopRecording(); if (auto()) await startRecording(); }
+/** Called once GPS is allowed, each time the app opens. */
+export async function autoRecord(): Promise<void> {
+  if (!auto() || useRec.getState().on || ['off', 'denied', 'unavailable'].includes(useLoc.getState().status)) return;
+  await startRecording();
+  if (isNative && !useUi.getState().prefs.autoTold) { setPrefs({ autoTold: true }); toast('GoTo now records your journeys by itself when you move. You can turn this off in Settings.', 'info'); }
 }
 
 /** Works out distance, stops and visits for a closed recording. The raw points are never changed. */

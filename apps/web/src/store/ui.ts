@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isNative } from '../lib/native.ts';
 import type { LatLon, Route, Stop, TrackPoint } from '@goto/shared';
 
 export type Section = 'map' | 'places' | 'trips' | 'history' | 'favorites' | 'settings';
@@ -8,8 +9,8 @@ export type MapStyleId = 'auto' | 'osm' | 'satellite' | 'terrain' | 'google' | '
 export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; bbox?: [number, number, number, number] }
 export interface ShownTrack { id: string; color: string; points: TrackPoint[] }
 
-interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; useSmallStep: boolean }
-const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, useSmallStep: false };
+interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; useSmallStep: boolean }
+const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, autoRecord: isNative, autoTold: false, useSmallStep: false };
 const load = (): Prefs => { try { return { ...PREFS, ...JSON.parse(localStorage.getItem('goto.prefs') ?? '{}') }; } catch { return PREFS; } };
 
 interface UiState {

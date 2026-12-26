@@ -6,7 +6,7 @@ import { App } from './App.tsx';
 import { openDb } from './lib/db/index.ts';
 import { loadAll, seed } from './store/data.ts';
 import { initSync } from './lib/sync.ts';
-import { initRecorder } from './lib/recorder.ts';
+import { autoRecord, initRecorder } from './lib/recorder.ts';
 import { startLocation } from './lib/location.ts';
 import { queueLookups } from './lib/places.ts';
 import { isNative, native } from './lib/native.ts';
@@ -17,8 +17,8 @@ const root = createRoot(document.getElementById('root')!);
 try {
   await openDb(); await loadAll(); await seed();
   root.render(<StrictMode><App /></StrictMode>);
-  void startLocation().catch(report);
-  await initRecorder(); await initSync(); queueLookups();
+  const located = startLocation();
+  await initRecorder(); void located.then(autoRecord).catch(report); await initSync(); queueLookups();
   window.addEventListener('online', queueLookups);
   if (!isNative && location.hostname === 'localhost') (window as unknown as { __share: typeof takeLocation }).__share = takeLocation; // for the tests
   if (isNative) {

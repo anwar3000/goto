@@ -5,7 +5,7 @@ import { DEFAULT_SERVER, api, setAccount } from '../lib/api.ts';
 import { signIn, signOut, syncNow, useSync } from '../lib/sync.ts';
 import { db } from '../lib/db/index.ts';
 import { isNative, native, type TrackingStatus } from '../lib/native.ts';
-import { stopRecording, useRec } from '../lib/recorder.ts';
+import { startRecording, stopRecording, useRec } from '../lib/recorder.ts';
 import { deliver, makeBackup, restoreBackup } from '../lib/files.ts';
 import { MAP_STYLES } from '../lib/mapstyle.ts';
 import { queueLookups } from '../lib/places.ts';
@@ -77,7 +77,7 @@ export function SettingsPage() {
       <Account />
       <Box title="Recording"><div className="-mx-3">{<RecorderCard />}</div>{isNative ? <AndroidCare /> : <p className="mb-3 text-sm text-muted">A browser can only record while this page is open with the screen on. The Android app records in the background.</p>}
         <Pick label="Count it as a stop after" value={s.stopMinutes} options={[[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]} set={(v) => void saveSettings({ stopMinutes: v })} />
-        <Pick label="End the journey after standing still for" value={s.splitMinutes} options={[[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']]} set={(v) => { void saveSettings({ splitMinutes: v }); if (useRec.getState().on) toast('Used from the next time you turn recording on.', 'info'); }} />
+        <Pick label="End the journey after standing still for" value={s.splitMinutes} options={[[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']]} set={(v) => { void saveSettings({ splitMinutes: v }).then(() => (useRec.getState().on ? startRecording() : undefined)).catch(report); }} />
         <Switch on={s.lookupAddresses} set={(v) => void saveSettings({ lookupAddresses: v }).then(queueLookups)} label="Look up addresses for stops" note="Sends the position of each stop to OpenStreetMap’s address service. Your routes are never sent." /></Box>
       <Box title="Display"><Pick label="Theme" value={prefs.theme} options={[['system', 'Same as the phone'], ['light', 'Light'], ['dark', 'Dark']]} set={(theme) => setPrefs({ theme })} /><Pick label="Units" value={s.units} options={[['km', 'Kilometres'], ['mi', 'Miles']]} set={(units) => void saveSettings({ units })} /></Box>
       <Box title="Map and routes"><Pick label="Map" value={prefs.mapStyle} options={MAP_STYLES.map((m) => [m.id, `${m.name} (${m.note})`])} set={(mapStyle) => setPrefs({ mapStyle })} /><Text label="Google Maps key" placeholder="Optional: Map Tiles API key" value={s.keys?.google} set={(google) => saveSettings({ keys: { ...settings().keys, google: google || undefined } })} />

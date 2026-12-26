@@ -203,3 +203,9 @@ describe('choosing a route', () => {
     expect(S.roadFacts([{ length: 2, road_class: 'primary' }, { length: 1, road_class: 'residential' }, { length: 1, road_class: 'unclassified', lane_count: 1 }, { length: 1, road_class: 'unclassified', lane_count: 2 }, { length: 3, road_class: 'motorway', toll: true }])).toEqual({ total: 8000, main: 5000, small: 2000, toll: 3000 });
   });
 });
+
+it('tells a walk from a drive', () => {
+  expect(S.onFoot({ distance: 2500, movingMs: 30 * 60000, maxSpeed: 2.1 })).toBe(true);
+  expect(S.onFoot({ distance: 2500, movingMs: 30 * 60000, maxSpeed: 9 })).toBe(false); // a traffic jam
+  expect(S.onFoot({ distance: 20000, movingMs: 30 * 60000, maxSpeed: 0 })).toBe(false);
+});

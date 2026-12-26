@@ -8,13 +8,14 @@ public final class JourneySegmenter {
     public enum Event { START, RECORD, END, IDLE }
 
     static final double MAX_USABLE_ACCURACY = 60, RADIUS = 100;
-    private final long splitMs;
+    private long splitMs;
     private boolean active, anchored;
     private double lat, lon;
     private long since;
 
     public JourneySegmenter(long splitMs, boolean active) { this.splitMs = splitMs; this.active = active; }
 
+    public void setSplit(long ms) { splitMs = ms; }
     public boolean isActive() { return active; }
 
     /** How long there has been no real movement, in milliseconds. */
