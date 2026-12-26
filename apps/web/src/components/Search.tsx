@@ -55,6 +55,12 @@ export function openFound(list: Found[], title: string, r: Found) {
   if (r.bbox) mapApi.fit(r.bbox, 15); else mapApi.fly(r, 15);
 }
 
+/** Near you while you are on the part of the map in view, otherwise near its middle: that is how a far city is explored. */
+function searchFrom(): { c: { lat: number; lon: number }; me: boolean } | null {
+  const b = mapApi.bounds(), c = mapApi.center(), f = useLoc.getState().fix; if (!b || !c) return null;
+  const me = !!f && f.lon > b[0] && f.lon < b[2] && f.lat > b[1] && f.lat < b[3];
+  return { c: me ? { lat: f!.lat, lon: f!.lon } : c, me };
+}
 export function SearchBox({ children }: { children?: React.ReactNode }) {
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [res, setRes] = useState<Found[]>([]), [state, setState] = useState<'idle' | 'busy' | 'none' | string>('idle'), input = useRef<HTMLInputElement>(null);
   const poi = useData((s) => s.poi), cats = useData((s) => s.category), { units } = useSettings();
@@ -67,7 +73,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
   }, [q, open, direct]);
   const close = () => { setOpen(false); setQ(''); input.current?.blur(); };
   const kind = async (k: (typeof KINDS)[number]) => {
-    const b = mapApi.bounds(), c = mapApi.center(); if (!b || !c) return;
+    const b = mapApi.bounds(), c = searchFrom()?.c; if (!b || !c) return;
     close(); toast(`Looking for ${k.label.toLowerCase()} nearby`, 'info');
     try {
       const f = await discoverNear(k, b, c); if (!f.length) return toast(`No ${k.label.toLowerCase()} on the map within 25 km.`, 'info');
@@ -84,7 +90,7 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
       </form>
       {open && (
         <div className="absolute inset-x-0 top-full z-30 mt-2 max-h-[62dvh] overflow-y-auto rounded-xl bg-panel py-1 shadow-xl">
-          {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">Find near the middle of the map</p><div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="flex min-h-17 flex-col items-center justify-center gap-1.5 rounded-lg bg-raised px-1 text-center text-[13px] leading-tight font-semibold active:bg-line" onClick={() => void kind(k)}><I size={22} className="shrink-0 text-go" aria-hidden />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
+          {!q.trim() && <><p className="px-3 pt-2 text-sm font-semibold text-muted">{searchFrom()?.me ? 'Find near you' : 'Find near the middle of the map'}</p><div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5 p-3">{KINDS.map((k) => { const I = ICONS[k.icon]; return <button key={k.id} className="flex min-h-17 flex-col items-center justify-center gap-1.5 rounded-lg bg-raised px-1 text-center text-[13px] leading-tight font-semibold active:bg-line" onClick={() => void kind(k)}><I size={22} className="shrink-0 text-go" aria-hidden />{k.label}</button>; })}</div><button className="row font-semibold" onClick={() => { close(); void pickOnMap('Tap the place to save').then((p) => p && addPoi({ ...p, source: 'map' })).catch(report); }}><MapPin size={20} /> Pick a place on the map</button></>}
           {direct && <button className="row font-semibold" onClick={() => { const t = q; close(); void takeLocation(t).catch(report); }}><MapPin size={20} className="shrink-0" />{parsed.kind === 'coords' ? `Show ${parsed.name ?? formatCoords(parsed)}` : 'Open this map link'}</button>}
           {mine.map((p) => <button key={p.id} className="row" onClick={() => { close(); openPoi(p.id); }}><Badge {...lookOf(p, cats)} /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{p.name}</span><span className="block truncate text-sm text-muted">{p.address ?? 'Saved place'}</span></span></button>)}
           {res.map((r) => <button key={r.id} className="row" onClick={() => { const t = q; close(); openFound(res, t, r); }}><MapPin size={22} className="mx-0.5 shrink-0 text-info" /><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{r.name}</span><span className="block truncate text-sm text-muted">{r.address}</span></span><span className="num text-sm text-muted">{mapApi.center() && formatDistance(haversine(mapApi.center()!, r), units)}</span></button>)}
@@ -113,7 +119,7 @@ export function FoundPanel() {
   );
   return (
     <div className="pb-4"><div className="flex items-center gap-1 px-4"><h2 className="flex-1 truncate text-lg">{foundTitle}</h2><span className="num text-muted">{found.length}</span><button className="icon-btn -mr-2" aria-label="Clear results" onClick={() => ui({ found: [], snap: 0 })}><X /></button></div>
-      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = mapApi.center(); if (k && b && c) void discoverNear(k, b, c).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button><button className="btn" onClick={() => setSaving(found)}>Save all</button></div>
+      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = searchFrom()?.c; if (k && b && c) void discoverNear(k, b, c).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button><button className="btn" onClick={() => setSaving(found)}>Save all</button></div>
       {found.map((f) => <Item key={f.id} f={f} />)}{saving && <FolderPicker title={`Save ${saving.length} places in`} onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );
 }

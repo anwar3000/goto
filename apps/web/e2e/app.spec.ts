@@ -346,7 +346,7 @@ test('one touch drives the best way, with the other ways beside it', async ({ pa
 
 test('shortcuts under the search box', async ({ page }) => {
   let down = 0; await page.route('https://overpass-api.de/**', (r) => { down++; return r.fulfill({ status: 504, body: '' }); }); await page.route('https://overpass.private.coffee/**', (r) => r.fulfill({ json: { elements: [{ type: 'node', id: 9, lat: 8.53, lon: 76.94, tags: { name: 'Palayam Juma Masjid' } }] } }));
-  await page.getByRole('button', { name: 'Find nearby' }).click(); await expect(page.locator('input:focus')).toHaveCount(0); // no keyboard in the way
+  await page.getByRole('button', { name: 'Find nearby' }).click(); await expect(page.locator('input:focus')).toHaveCount(0); await expect(page.getByText('Find near you')).toBeVisible(); // no keyboard in the way
   const menu = page.getByRole('search').locator('..'); for (const n of ['EV charging', 'Restaurants', 'Toilets', 'Hotels', 'Tourist places', 'Points of interest', 'Masjid']) await expect(menu.getByRole('button', { name: n, exact: true })).toBeInViewport(); await shot(page, 'shortcuts');
   const asked = page.waitForRequest(/overpass-api/); await menu.getByRole('button', { name: 'Masjid', exact: true }).click(); expect(decodeURIComponent((await asked).postData()!)).toContain('[religion=muslim]'); await expect(page.getByRole('heading', { name: 'Masjid' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Palayam Juma Masjid' })).toBeVisible(); expect(down).toBe(2); // near by and further out, the second server answered
 });
