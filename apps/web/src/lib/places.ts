@@ -69,20 +69,20 @@ const ONE: Record<string, string> = { ev: 'EV charger', landmark: 'Point of inte
 export async function discover(kind: (typeof KINDS)[number], b: [number, number, number, number], centre: LatLon): Promise<Found[]> {
   const diag = haversine({ lat: b[1], lon: b[0] }, { lat: b[3], lon: b[2] });
   if (diag > (kind.id === 'airport' ? 2_000_000 : 400_000)) throw new Error('Zoom in to a region or city, then search this area.');
-  const ask = (url: string, ms: number) => getJson(url, { method: 'POST', signal: AbortSignal.timeout(ms), body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q.replace(/;?$/, ';')}out center 150;` }) }, 'The places service');
+  const ask = (url: string, ms: number) => getJson(url, { method: 'POST', signal: AbortSignal.timeout(ms), body: new URLSearchParams({ data: `[out:json][timeout:25][bbox:${b[1]},${b[0]},${b[3]},${b[2]}];${kind.q.replace(/;?$/, ';')}out center 3000;` }) }, 'The places service');
   // The free main server is often overloaded, so a second public one is asked when it does not answer.
   const j = settings().endpoints?.overpass ? await ask(base('overpass'), 25000) : await ask(base('overpass'), 9000).catch((e) => ask('https://overpass.private.coffee/api/interpreter', 25000).catch(() => { throw e; }));
   return j.elements.map((e: any): Found => {
     const t = e.tags ?? {}, street = [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ');
     return { id: `${e.type}${e.id}`, lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: t['name:en'] ?? t.name ?? t.operator ?? t.brand ?? ONE[kind.id] ?? kind.label.replace(/s$/, ''), kind: kind.id, address: [street, t['addr:city']].filter(Boolean).join(', ') || undefined, city: t['addr:city'], website: t.website ?? t['contact:website'], phone: t.phone ?? t['contact:phone'], commons: t.wikimedia_commons };
-  }).filter((f: Found) => Number.isFinite(f.lat)).sort((x: Found, y: Found) => haversine(centre, x) - haversine(centre, y));
+  }).filter((f: Found) => Number.isFinite(f.lat)).sort((x: Found, y: Found) => haversine(centre, x) - haversine(centre, y)).slice(0, 100); // the service cannot sort, so all come and the nearest stay
 }
 
-/** A kind of place in the part of the map in view, or a wider circle around it when the view is small or holds none. */
+/** A kind of place in the part of the map in view, or a wider circle around it when the view is small or holds only a few. */
 export async function discoverNear(kind: (typeof KINDS)[number], b: [number, number, number, number], c: LatLon): Promise<Found[]> {
   const around = (km: number): typeof b => { const dy = km / 111.195, dx = dy / Math.cos(c.lat * Math.PI / 180); return [Math.min(b[0], c.lon - dx), Math.min(b[1], c.lat - dy), Math.max(b[2], c.lon + dx), Math.max(b[3], c.lat + dy)]; };
   const near = await discover(kind, around(kind.id === 'airport' ? 100 : 4), c);
-  return near.length || kind.id === 'airport' ? near : discover(kind, around(25), c);
+  return near.length > 4 || kind.id === 'airport' ? near : discover(kind, around(25), c).catch((e) => { if (near.length) return near; throw e; });
 }
 
 /** Turns whatever was pasted or shared into a location, asking the server (or Android) to follow short links. */
