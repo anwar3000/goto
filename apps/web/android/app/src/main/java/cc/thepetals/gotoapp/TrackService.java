@@ -125,10 +125,11 @@ public final class TrackService extends Service implements LocationListener {
         if (!running) {
             running = true;
             trackId = Prefs.trackId(this);
+            mover = new MoveFilter(System.currentTimeMillis());
             try {
                 if (trackId != null && (db.getRecord("track", trackId) == null || System.currentTimeMillis() - db.lastPointTime(trackId) > Math.max(RESUME_WITHIN, Prefs.of(this).getLong("splitMs", 0)))) close();
+                if (trackId != null) mover = new MoveFilter(db.lastPointTime(trackId));
             } catch (JSONException e) { Log.w(TAG, "could not resume", e); trackId = null; }
-            mover = new MoveFilter(trackId != null ? db.lastPointTime(trackId) : System.currentTimeMillis());
             seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), immediately || trackId != null);
             work.postDelayed(this::syncLoop, 60000);
         } else if (immediately && !seg.isActive()) seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), true);
