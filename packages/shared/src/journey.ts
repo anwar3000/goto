@@ -55,7 +55,7 @@ export function detectStays(points: TrackPoint[], minMs: number, radius = 70): D
     }
     // A recorder that sleeps while parked leaves a gap: the next fix is far away, but time passed here.
     let depart = pts[j - 1].t;
-    if (j < pts.length && pts[j].t - depart > minMs && haversine({ lat, lon }, pts[j]) < 1000) depart = pts[j].t;
+    if (j < pts.length && pts[j].t - depart > minMs && haversine({ lat, lon }, pts[j]) < 2500) depart = pts[j].t;
     if (depart - pts[i].t >= minMs) { out.push({ lat, lon, arriveAt: pts[i].t, departAt: depart }); i = j; }
     else i++;
   }
@@ -165,6 +165,16 @@ export class Segmenter {
     }
     if (this.active && p.t - this.anchorT >= this.splitMs) { this.active = false; return 'end'; }
     return this.active ? 'record' : 'idle';
+  }
+}
+
+/** Lets through only readings of real movement: standing still is told by the gap. MoveFilter.java carries the same rules. */
+export class MoveFilter {
+  private last: LatLon | null = null;
+  accept(p: TrackPoint): boolean {
+    const acc = p.acc ?? 0, moving = !this.last || (p.speed !== null && p.speed > 0.8 && acc <= 30) || haversine(this.last, p) > Math.max(12, acc);
+    if (moving) this.last = p;
+    return moving;
   }
 }
 

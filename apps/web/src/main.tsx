@@ -6,6 +6,7 @@ import { App } from './App.tsx';
 import { openDb } from './lib/db/index.ts';
 import { loadAll, seed } from './store/data.ts';
 import { initSync } from './lib/sync.ts';
+import { initPower } from './lib/power.ts';
 import { autoRecord, initRecorder } from './lib/recorder.ts';
 import { startLocation } from './lib/location.ts';
 import { queueLookups } from './lib/places.ts';
@@ -17,6 +18,7 @@ const root = createRoot(document.getElementById('root')!);
 try {
   await openDb(); await loadAll(); await seed();
   root.render(<StrictMode><App /></StrictMode>);
+  initPower();
   const located = startLocation();
   await initRecorder(); void located.then(autoRecord).catch(report); await initSync(); queueLookups();
   window.addEventListener('online', queueLookups);

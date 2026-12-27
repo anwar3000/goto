@@ -319,6 +319,16 @@ test('recording by itself, without navigation', async ({ page }) => {
   await tab(page, 'History').click(); await expand(page); await sw.click(); await page.getByRole('button', { name: 'Stop recording' }).click(); await expect(sw).not.toBeChecked(); await expect.poll(async () => (await recs(page, 'track')).map((t) => t.status)).toEqual(['done', 'done']);
 });
 
+test('a dot instead of words, movement only, and the battery saver', async ({ page }) => {
+  await tab(page, 'Settings').click(); await page.getByRole('switch', { name: /Record automatically/ }).click(); await tab(page, 'Map').click();
+  const red = page.getByRole('button', { name: 'Recording', exact: true }), green = page.getByRole('button', { name: 'Ready to record' }); await expect(green).toBeVisible(); await expect(green).toHaveText('');
+  await drive(page, [[8.5245, 76.9366], [8.5255, 76.9366], [8.5265, 76.9366], [8.5275, 76.9366]], 250); await expect(red).toBeVisible(); await expect(red).toHaveText(''); await page.waitForTimeout(600); await shot(page, 'dot');
+  const n = (await stored(page, 'points')).length; await drive(page, Array.from({ length: 12 }, (_, i) => [8.5275 + (i % 3) * 0.00002, 76.9366]), 150); expect((await stored(page, 'points')).length).toBe(n); // standing still adds nothing
+  await expect(green).toBeVisible({ timeout: 25000 }); await drive(page, [[8.5285, 76.9366]], 300); await expect(red).toBeVisible(); expect((await stored(page, 'points')).length).toBe(n + 1);
+  await tab(page, 'Settings').click(); const pick = page.getByLabel('Battery saver'); await expect(pick).toHaveValue('off'); await pick.selectOption('on'); await expect(page.getByText('Saving now.')).toBeVisible(); await expect(page.locator('html')).toHaveClass(/dark/); await pick.scrollIntoViewIfNeeded(); await shot(page, 'saver');
+  await page.reload(); await expect(page.locator('html')).toHaveClass(/dark/); await tab(page, 'Settings').click(); await expect(pick).toHaveValue('on'); await pick.selectOption('off'); await expect(page.locator('html')).not.toHaveClass(/dark/);
+});
+
 test('driving back the same way, from the journey under way and from history', async ({ page }) => {
   await page.addInitScript(() => { const g = navigator.geolocation, w = g.watchPosition.bind(g), t0 = Date.now(); g.watchPosition = (ok, no, o) => w((p) => ok({ coords: p.coords, timestamp: t0 + (p.timestamp - t0) * 60 } as GeolocationPosition), no, o); }); await page.reload(); // a minute of driving in each second
   const heading = (n: string | RegExp) => page.getByRole('heading', { name: n }), list = page.getByRole('radiogroup', { name: 'Routes' }), bar = page.getByRole('region', { name: 'Navigation' }), up = Array.from({ length: 9 }, (_, i): [number, number] => [8.5241 + i * 0.001, 76.9366]), right = Array.from({ length: 8 }, (_, i): [number, number] => [8.5321, 76.9376 + i * 0.001]);

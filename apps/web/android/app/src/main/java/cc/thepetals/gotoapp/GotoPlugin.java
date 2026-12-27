@@ -145,9 +145,11 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
         Context x = getContext(); JSObject o = new JSObject(); String id = Prefs.trackId(x); boolean on = Prefs.tracking(x);
         // Recording was on but the system ended the service: start it again now that the app is open.
         if (on && !TrackService.running && TrackService.allowed(x)) { try { ContextCompat.startForegroundService(x, new Intent(x, TrackService.class).setAction(TrackService.START)); } catch (RuntimeException e) { android.util.Log.w("GoTo", "will retry", e); } }
+        o.put("battery", Prefs.battery(x)); o.put("saving", Prefs.saving(x));
         o.put("on", on); o.put("trackId", on && id != null ? id : org.json.JSONObject.NULL); o.put("background", backgroundAllowed(x));
         o.put("batteryExempt", ((PowerManager) x.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(x.getPackageName())); c.resolve(o);
     }
+    @PluginMethod public void configurePower(PluginCall c) { Prefs.of(getContext()).edit().putString("saver", c.getString("saver", "off")).apply(); TrackService.adjust(); trackingStatus(c); }
     @PluginMethod public void configureSync(PluginCall c) { Prefs.of(getContext()).edit().putString("syncUrl", c.getString("url", "")).putString("syncToken", c.getString("token", "")).putString("deviceId", c.getString("deviceId", "")).apply(); c.resolve(); }
 
     // ---- links, sharing, voice ----
@@ -181,7 +183,7 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
         });
         c.resolve();
     }
-    @PluginMethod public void keepAwake(PluginCall c) { boolean on = c.getBoolean("on", false); getActivity().runOnUiThread(() -> { if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); c.resolve(); }); }
+    @PluginMethod public void keepAwake(PluginCall c) { boolean on = c.getBoolean("on", false); TrackService.guide(on); getActivity().runOnUiThread(() -> { if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); c.resolve(); }); }
     @PluginMethod public void openUrl(PluginCall c) {
         Uri u = Uri.parse(c.getString("url", "")); JSObject o = new JSObject(); boolean ok = false;
         if ("https".equals(u.getScheme()) || "geo".equals(u.getScheme())) try {

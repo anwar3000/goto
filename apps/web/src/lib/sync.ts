@@ -1,3 +1,4 @@
+import { usePower } from './power.ts';
 import { create } from 'zustand';
 import { packPoint, recKey, unpackPoint, type PackedPoint, type SyncResponse } from '@goto/shared';
 import { db } from './db/index.ts';
@@ -66,7 +67,7 @@ export function syncNow(): Promise<void> {
     running = null;
     if (!getAccount()) return;
     // Something changed while this ran: go again soon. Its own timer was replaced by the one set here.
-    if ((again || touched) && !fails) { again = false; schedule(1000); } else schedule(useSync.getState().waiting ? 60000 : fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : 120000);
+    if ((again || touched) && !fails) { again = false; schedule(1000); } else schedule(useSync.getState().waiting ? 60000 : fails ? Math.min(300000, 5000 * 2 ** Math.min(fails, 6)) : usePower.getState().saving ? 900000 : 120000);
   });
   return running;
 }

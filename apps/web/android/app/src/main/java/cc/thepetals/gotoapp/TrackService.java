@@ -39,26 +39,32 @@ import org.json.JSONObject;
 
 /**
  * Records journeys while the screen is off or the app is closed. Runs only after the user turned recording on, and
- * always shows a notification. While nothing moves, GPS is off and the phone's motion sensor wakes it.
+ * always shows a notification. Only movement is stored. While nothing moves, GPS is off and the phone's motion sensor wakes it.
  * Every reading goes straight to the database, so a dead battery loses nothing.
  */
 public final class TrackService extends Service implements LocationListener {
     static final String START = "start", STOP = "stop", ADD = "add";
     private static final String CHANNEL = "recording", TAG = "GoTo";
-    private static final long SYNC_EVERY = 5 * 60000L, RESUME_WITHIN = 30 * 60000L, AWAKE = 3 * 60000L, BEFORE = 5 * 60000L;
+    private static final long SYNC_EVERY = 5 * 60000L, RESUME_WITHIN = 30 * 60000L, BEFORE = 5 * 60000L;
 
     interface Listener { void onFix(Fix f); void onTrack(String trackId, String ended); }
     static volatile Listener listener;
     static volatile boolean running;
-    private static volatile boolean shown;
+    private static volatile boolean shown, guiding;
     private static volatile TrackService self;
     /** On screen the position must stay live, so there is no sleeping then. */
     static void visible(boolean on) { shown = on; TrackService s = self; if (s != null) s.work.post(s::wake); }
+
+    /** Directions need every second, whatever else is saved. */
+    static void guide(boolean on) { guiding = on; adjust(); }
+    /** Applies a changed setting to the running service. */
+    static void adjust() { TrackService s = self; if (s != null) s.work.post(s::wake); }
 
     private HandlerThread thread;
     private Handler work;
     private LocationManager gps;
     private JourneySegmenter seg;
+    private MoveFilter mover;
     private GotoDb db;
     private Fix last;
     private String trackId;
@@ -78,7 +84,7 @@ public final class TrackService extends Service implements LocationListener {
     };
     /** Rough positions from phone masts and Wi-Fi, a second way to notice that the phone went somewhere. */
     private final LocationListener rough = new LocationListener() {
-        @Override public void onLocationChanged(@NonNull Location l) { if (rested == null) rested = l; else if (rested.distanceTo(l) > Math.max(200, 2 * (l.getAccuracy() + rested.getAccuracy()))) wake(); }
+        @Override public void onLocationChanged(@NonNull Location l) { if (rested == null) rested = l; else expire(); if (rested.distanceTo(l) > Math.max(200, 2 * (l.getAccuracy() + rested.getAccuracy()))) wake(); }
         @Override public void onProviderEnabled(@NonNull String p) {}
         @Override public void onProviderDisabled(@NonNull String p) {}
         @SuppressWarnings("deprecation") @Override public void onStatusChanged(String p, int s, Bundle b) {}
@@ -120,8 +126,9 @@ public final class TrackService extends Service implements LocationListener {
             running = true;
             trackId = Prefs.trackId(this);
             try {
-                if (trackId != null && (db.getRecord("track", trackId) == null || System.currentTimeMillis() - db.lastPointTime(trackId) > RESUME_WITHIN)) close();
+                if (trackId != null && (db.getRecord("track", trackId) == null || System.currentTimeMillis() - db.lastPointTime(trackId) > Math.max(RESUME_WITHIN, Prefs.of(this).getLong("splitMs", 0)))) close();
             } catch (JSONException e) { Log.w(TAG, "could not resume", e); trackId = null; }
+            mover = new MoveFilter(trackId != null ? db.lastPointTime(trackId) : System.currentTimeMillis());
             seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), immediately || trackId != null);
             work.postDelayed(this::syncLoop, 60000);
         } else if (immediately && !seg.isActive()) seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), true);
@@ -130,26 +137,42 @@ public final class TrackService extends Service implements LocationListener {
         tell(null);
     }
 
-    /** Looks for movement at full rate for a few minutes. */
+    private long rate() { return guiding ? baseInterval : !Prefs.saving(this) ? baseInterval : shown ? 2000 : 5000; }
+
+    /** Looks for movement for a few minutes. */
     private void wake() {
         if (!running) return;
+        expire(); if (!running) return;
         if (asleep) { asleep = false; sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); }
-        awakeUntil = SystemClock.elapsedRealtime() + AWAKE;
-        listen(baseInterval);
+        awakeUntil = SystemClock.elapsedRealtime() + (Prefs.saving(this) ? 60000L : 180000L);
+        listen(rate());
         settle();
     }
     /** Nothing going on and nobody looking: GPS off until the motion sensor, or a rough position elsewhere, says otherwise. */
     private void settle() {
         work.removeCallbacks(check);
-        if (!running || asleep || shown || seg.isActive()) return;
+        if (!running || asleep || shown || guiding) return;
         long left = awakeUntil - SystemClock.elapsedRealtime();
+        // Parked during a journey: wait longer before sleeping, since most halts are short.
+        if (seg.isActive()) left = Math.max(left, mover.movedAt() + (Prefs.saving(this) ? 2 : 10) * 60000L - System.currentTimeMillis());
         if (left > 0) { work.postDelayed(check, left); return; }
-        if (motion == null || !sensors.requestTriggerSensor(moved, motion)) { listen(15000); return; } // no such sensor: keep looking, less often
+        if (motion == null || !sensors.requestTriggerSensor(moved, motion)) { if (!seg.isActive()) listen(15000); return; } // no such sensor: keep looking, less often
         asleep = true; interval = -1; rested = null; gps.removeUpdates(this);
         try { if (gps.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) gps.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 120000, 0, rough, thread.getLooper()); }
         catch (SecurityException | IllegalArgumentException e) { Log.w(TAG, "no rough position", e); }
     }
     private final Runnable check = this::settle;
+
+    /** With GPS asleep nothing reports that a journey has ended, so the time since the last movement decides. */
+    private void expire() {
+        if (!running || trackId == null || !seg.isActive() || System.currentTimeMillis() - mover.movedAt() < Prefs.of(this).getLong("splitMs", 30 * 60000L)) return;
+        try { seg = new JourneySegmenter(Prefs.of(this).getLong("splitMs", 30 * 60000L), false); before.clear(); ended(); } catch (JSONException e) { Log.w(TAG, "could not end the journey", e); }
+    }
+    private void ended() throws JSONException {
+        close(); awakeUntil = 0;
+        if (Prefs.auto(this)) return;
+        Prefs.of(this).edit().putBoolean("tracking", false).apply(); finish(); tell(null);
+    }
 
     /** Full rate on the move; slower when parked; slowest while waiting for the next journey. */
     private void listen(long ms) {
@@ -170,21 +193,22 @@ public final class TrackService extends Service implements LocationListener {
         try {
             switch (seg.feed(f.t, f.lat, f.lon, f.acc)) {
                 case START: start(); break;
-                case RECORD: if (trackId == null) open(f); else db.addPoint(trackId, f); break;
-                case END: close(); if (!Prefs.auto(this)) { Prefs.of(this).edit().putBoolean("tracking", false).apply(); finish(); tell(null); return; } awakeUntil = 0; break;
+                case RECORD: if (trackId == null) open(f); else if (moves(f)) db.addPoint(trackId, f); break;
+                case END: ended(); if (!running) return; break;
                 default:
             }
         } catch (RuntimeException | JSONException e) { Log.e(TAG, "a reading could not be stored", e); }
         last = f;
-        if (seg.isActive()) listen(seg.stillFor(f.t) > 180000 && !shown ? 10000 : baseInterval);
-        else settle();
+        if (seg.isActive()) listen(f.t - mover.movedAt() > 180000 && !shown && !guiding ? 10000 : rate());
+        settle();
     }
+    private boolean moves(Fix f) { return mover.accept(f.t, f.lat, f.lon, f.speed, f.acc); }
     /** Opens a journey with the readings since the phone left the spot where it lay. */
     private void start() throws JSONException {
         Fix rest = before.peek(), from = rest;
         for (Fix b : before) if (JourneySegmenter.distance(rest.lat, rest.lon, b.lat, b.lon) < 30) from = b;
         open(from);
-        for (Fix b : before) if (b.t > from.t) db.addPoint(trackId, b);
+        for (Fix b : before) if (b.t > from.t && moves(b)) db.addPoint(trackId, b);
         before.clear();
     }
     @Override public void onProviderEnabled(@NonNull String p) {}
@@ -198,6 +222,7 @@ public final class TrackService extends Service implements LocationListener {
             .put("distance", 0).put("movingMs", 0).put("maxSpeed", 0).put("pointCount", 0)
             .put("start", new JSONObject().put("lat", f.lat).put("lon", f.lon));
         db.putRecord("track", trackId, t);
+        mover = new MoveFilter(f.t); moves(f);
         db.addPoint(trackId, f);
         Prefs.of(this).edit().putString("trackId", trackId).apply();
         tell(null); refresh();
@@ -239,7 +264,7 @@ public final class TrackService extends Service implements LocationListener {
         } catch (JSONException e) { Log.e(TAG, "place not saved", e); }
     }
 
-    private void syncLoop() { if (!running) return; NativeSync.push(this); work.postDelayed(this::syncLoop, SYNC_EVERY); }
+    private void syncLoop() { if (!running) return; NativeSync.push(this); expire(); if (!running) return; work.postDelayed(this::syncLoop, Prefs.saving(this) ? 6 * SYNC_EVERY : SYNC_EVERY); }
     private void tell(String ended) { Listener on = listener; if (on != null) on.onTrack(trackId, ended); }
     private void refresh() { if (running) getSystemService(NotificationManager.class).notify(1, notification()); }
     private void say(String text) { note = text; refresh(); work.postDelayed(() -> { note = null; refresh(); }, 6000); }

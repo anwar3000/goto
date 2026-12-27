@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { emptyTrackStats, linkStops, processTrack, Segmenter, type Stop, type Track, type TrackPoint } from '@goto/shared';
+import { emptyTrackStats, linkStops, processTrack, MoveFilter, Segmenter, type Stop, type Track, type TrackPoint } from '@goto/shared';
 import { db } from './db/index.ts';
 import { isNative, native } from './native.ts';
 import { onFix, startLocation, useLoc } from './location.ts';
@@ -8,7 +8,15 @@ import { setPrefs, toast, useUi } from '../store/ui.ts';
 import { queueLookups } from './places.ts';
 
 /** Recording is on or off; while on, journeys begin and end by themselves. */
-export const useRec = create<{ on: boolean; trackId: string | null; points: TrackPoint[] }>(() => ({ on: false, trackId: null, points: [] }));
+export const useRec = create<{ on: boolean; trackId: string | null; points: TrackPoint[]; /** false while standing still, when nothing is stored */ moving: boolean }>(() => ({ on: false, trackId: null, points: [], moving: false }));
+let mover = new MoveFilter(), still: ReturnType<typeof setTimeout> | undefined;
+/** Is this reading worth keeping? Also keeps the dot on the map honest. */
+function moves(p: TrackPoint): boolean {
+  if (!mover.accept(p)) return false;
+  clearTimeout(still); still = setTimeout(() => useRec.setState({ moving: false }), 20000);
+  if (!useRec.getState().moving) useRec.setState({ moving: true });
+  return true;
+}
 
 let seg: Segmenter | null = null, before: TrackPoint | null = null, off: (() => void) | null = null;
 let chain: Promise<unknown> = Promise.resolve();
@@ -17,6 +25,7 @@ const serial = <T,>(f: () => Promise<T>): Promise<T> => { const p = chain.then(f
 const newTrack = (p: { t: number }): Track => ({ id: crypto.randomUUID(), startedAt: p.t, endedAt: null, tzOffset: -new Date(p.t).getTimezoneOffset(), status: 'recording', source: 'web', ...emptyTrackStats });
 
 async function begin(first: TrackPoint[]) {
+  mover = new MoveFilter(); first.forEach(moves);
   const t = newTrack(first[0]);
   await save('track', { ...t, start: { lat: first[0].lat, lon: first[0].lon } });
   await db().addPoints(t.id, first, false);
@@ -39,6 +48,7 @@ export async function feedWeb(p: TrackPoint): Promise<void> {
   if (ev === 'record') {
     const { trackId, points } = useRec.getState();
     if (!trackId) return begin([p]);
+    if (!moves(p)) return;
     await db().addPoints(trackId, [p], false);
     useRec.setState({ points: [...points, p] });
   }
@@ -115,7 +125,7 @@ export async function initRecorder(): Promise<void> {
   if (isNative) {
     await refreshNative();
     await native.addListener('track', () => void refreshNative());
-    onFix((p) => { const r = useRec.getState(); if (r.trackId) useRec.setState({ points: [...r.points, p] }); });
+    onFix((p) => { const r = useRec.getState(); if (r.trackId && moves(p)) useRec.setState({ points: [...r.points, p] }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshNative(); });
     return;
   }

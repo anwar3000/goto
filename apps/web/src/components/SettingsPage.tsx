@@ -6,6 +6,7 @@ import { api, setAccount } from '../lib/api.ts';
 import { signOut, syncNow, useSync } from '../lib/sync.ts';
 import { db } from '../lib/db/index.ts';
 import { isNative, native, type TrackingStatus } from '../lib/native.ts';
+import { setSaver, usePower } from '../lib/power.ts';
 import { startRecording, stopRecording, useRec } from '../lib/recorder.ts';
 import { deliver, makeBackup, restoreBackup } from '../lib/files.ts';
 import { MAP_STYLES } from '../lib/mapstyle.ts';
@@ -62,6 +63,12 @@ function Update() {
   return <div className="mb-3"><button className="btn w-full" onClick={() => void check()}>Check for an update</button>{m && <p className="mt-1 text-center text-sm text-muted">{m}</p>}</div>;
 }
 
+function Saver() {
+  const mode = useUi((s) => s.prefs.saver), { saving, battery } = usePower();
+  return <Box title="Battery"><Pick label="Battery saver" value={mode} options={[['off', 'Off'], ['low', 'When the battery is below 20%'], ['on', 'Always on']]} set={(m) => void setSaver(m).then(() => toast('Saved')).catch(report)} />
+    <p className="mb-3 text-sm text-muted">{mode !== 'off' && <b className="text-ink">{saving ? 'Saving now. ' : 'Not needed yet. '}</b>}{battery !== null && `Battery ${battery}%. `}The saver reads GPS every 5 seconds instead of every second, switches GPS off sooner when you stop, uploads less often and uses the dark screen with a simpler map. Directions during a drive stay exact. The screen itself uses a lot of power, so lower its brightness too.</p></Box>;
+}
+
 export function SettingsPage() {
   const s = useSettings(), prefs = useUi((x) => x.prefs), [imp, setImp] = useState(false), end = (k: string, v: string) => saveSettings({ endpoints: { ...settings().endpoints, [k]: v || undefined } });
   const backup = async () => { const b = await makeBackup(); if (b.missing && !(await confirm('Some journeys are not on this device', `${b.missing} recorded routes could not be fetched from the server, so the backup would leave them out.`, 'Back up the rest', false))) return; await deliver(`GoTo backup ${new Date().toISOString().slice(0, 10)}.json`, 'application/json', b.text); };
@@ -73,6 +80,7 @@ export function SettingsPage() {
         <Pick label="Count it as a stop after" value={s.stopMinutes} options={[[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]} set={(v) => void saveSettings({ stopMinutes: v })} />
         <Pick label="End the journey after standing still for" value={s.splitMinutes} options={[[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']]} set={(v) => { void saveSettings({ splitMinutes: v }).then(() => (useRec.getState().on ? startRecording() : undefined)).catch(report); }} />
         <Switch on={s.lookupAddresses} set={(v) => void saveSettings({ lookupAddresses: v }).then(queueLookups)} label="Look up addresses for stops" note="Sends the position of each stop to OpenStreetMap’s address service. Your routes are never sent." /></Box>
+      <Saver />
       <Box title="Display"><Pick label="Theme" value={prefs.theme} options={[['system', 'Same as the phone'], ['light', 'Light'], ['dark', 'Dark']]} set={(theme) => setPrefs({ theme })} /><Pick label="Units" value={s.units} options={[['km', 'Kilometres'], ['mi', 'Miles']]} set={(units) => void saveSettings({ units })} /></Box>
       <Box title="Search"><div id="search-area"><Pick label="Look for places" value={s.searchKm ?? 0} options={[[0, 'In the part of the map I see'], [25, 'Within 25 km of me'], [100, 'Within 100 km of me'], [200, 'Within 200 km of me'], [300, 'Within 300 km of me']]} set={(searchKm) => void saveSettings({ searchKm }).then(() => toast('Saved'))} /></div><p className="mb-3 text-sm text-muted">Used by the Nearby menu and by typed searches. The nearest 100 are listed. Wide areas take longer.</p></Box>
       <Box title="Map and routes"><Pick label="Map" value={prefs.mapStyle} options={MAP_STYLES.map((m) => [m.id, `${m.name} (${m.note})`])} set={(mapStyle) => setPrefs({ mapStyle })} /><Text label="Google Maps key" placeholder="Optional: Map Tiles API key" value={s.keys?.google} set={(google) => saveSettings({ keys: { ...settings().keys, google: google || undefined } })} />

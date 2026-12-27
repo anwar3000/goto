@@ -230,3 +230,12 @@ describe('going back the same way', () => {
   it('does the whole of a loop that ends where it began', () => { const loop = S.retraceRoute(pts([...lerp([8.5, 76.9], [8.51, 76.9], 50), ...lerp([8.51, 76.9], [8.51, 76.91], 50), ...lerp([8.51, 76.91], [8.5, 76.91], 50), ...lerp([8.5, 76.91], [8.5, 76.9], 50), [8.5, 76.9]]))!; expect(S.joinAt(loop, { lat: 8.5, lon: 76.9 }).along).toBeLessThan(20); });
   it('has nothing to offer for a journey of a few steps', () => expect(S.retraceRoute(pts([[8.5, 76.9], [8.50002, 76.9]]))).toBeNull());
 });
+
+it('stores movement only, and still finds the stop in between', () => {
+  const m = new S.MoveFilter(), raw: S.TrackPoint[] = []; let t = 1e12, lat = 8.5;
+  const go = (n: number, step: number, speed: number) => { for (let i = 0; i < n; i++) { t += 1000; lat += step; raw.push({ t, lat: lat + (step ? 0 : (i % 3) * 2e-5), lon: 76.9, speed, heading: null, acc: 5, alt: null }); } };
+  go(300, 0.0001, 11); const arrived = t; go(1200, 0, 0.1); const left = t; go(300, 0.0001, 11);
+  const kept = raw.filter((p) => m.accept(p)); expect(kept.length).toBeGreaterThan(590); expect(kept.length).toBeLessThan(610);
+  const [stay] = S.detectStays(kept, 5 * 60000); expect(Math.abs(stay.arriveAt - arrived)).toBeLessThan(15000); expect(Math.abs(stay.departAt - left)).toBeLessThan(15000);
+  expect(Math.abs(S.journeyStats(kept).distance - S.journeyStats(raw).distance)).toBeLessThan(30);
+});

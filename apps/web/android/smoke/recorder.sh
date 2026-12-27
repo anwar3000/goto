@@ -28,6 +28,7 @@ for i in $(seq 1 50); do adb emu geo fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 
 adb shell dumpsys activity services $P | grep -q 'isForeground=true'; echo "ok: still recording in the background"
 n=$(q "SELECT count(*) FROM points"); echo "points: $n"; [ "$n" -ge 20 ]
 [ "$(q "SELECT count(*) FROM records WHERE type='track' AND data LIKE '%recording%'")" = 1 ]
+sleep 3; a=$(q "SELECT count(*) FROM points"); for i in $(seq 8); do adb emu geo fix 76.9000 8.51500 >/dev/null; sleep 1; done; b=$(q "SELECT count(*) FROM points"); echo "standing still: $a then $b"; [ $((b - a)) -le 1 ]; echo "ok: standing still is not recorded"
 adb shell am start-foreground-service -n $P/.TrackService -a add; sleep 2
 [ "$(q "SELECT count(*) FROM records WHERE type='poi' AND data LIKE '%Important Location%'")" = 1 ]; echo "ok: Add place from the notification"
 adb shell am start -W -n $P/.MainActivity; wait_for 'Recording since'; echo "ok: the app shows the journey in progress"

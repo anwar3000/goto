@@ -15,6 +15,7 @@ import { PlacesPanel, QuickFavorites } from './components/PlacesPanel.tsx';
 import { PoiDetail } from './components/PoiDetail.tsx';
 import { AddPlaceButton, JustAdded } from './components/AddPlace.tsx';
 import { FoundPanel, SearchBox } from './components/Search.tsx';
+import { usePower } from './lib/power.ts';
 import { Welcome } from './components/Account.tsx';
 import { ActionBar, AltRoutes, DriveBar, RoutePreview, SpeedChip, useTarget } from './components/Drive.tsx';
 import { NearbyPanel, NearbyStrip } from './components/NearbyPanel.tsx';
@@ -55,8 +56,8 @@ function SyncBadge() {
   return <button className="icon-btn relative" aria-label={label} onClick={() => { toast(label, 'info'); if (!s.account) go('settings'); }}>{ok ? <Cloud size={21} /> : <CloudOff size={21} className="text-muted" />}{s.account && <span className={`absolute right-1.5 bottom-2 size-2.5 rounded-full border-2 border-panel ${ok ? (left ? 'bg-warn' : 'bg-go') : 'bg-rec'}`} />}</button>;
 }
 function RecBadge() {
-  const { on, trackId } = useRec(), auto = useUi((s) => s.prefs.autoRecord);
-  return trackId || (on && !auto) ? <button className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-panel px-3 pt-0.5 text-sm font-bold shadow-md" onClick={() => go('history')}><span className={`size-3 rounded-full ${trackId ? 'bg-rec' : 'border-2 border-rec'}`} />{trackId ? 'Recording' : 'Ready to record'}</button> : null;
+  const { on, trackId, moving } = useRec(), live = !!trackId && moving;
+  return on || trackId ? <button aria-label={live ? 'Recording' : 'Ready to record'} title={live ? 'Recording' : 'Records when you move'} className="flex size-12 items-center justify-center" onClick={() => go('history')}><span className={`size-4 rounded-full border-[2.5px] border-white shadow-[0_1px_4px_rgb(0_0_0/.55)] ${live ? 'bg-[#e5342b]' : 'bg-[#1fa463]'}`} /></button> : null;
 }
 
 function MapButtons() {
@@ -123,7 +124,7 @@ function Page({ title, back, children }: { title: string; back: () => void; chil
 }
 
 export function App() {
-  const wide = useLayout() === 'wide', sysDark = useMedia('(prefers-color-scheme: dark)'), theme = useUi((s) => s.prefs.theme), dark = theme === 'dark' || (theme === 'system' && sysDark);
+  const wide = useLayout() === 'wide', sysDark = useMedia('(prefers-color-scheme: dark)'), theme = useUi((s) => s.prefs.theme), saving = usePower((p) => p.saving), dark = saving || theme === 'dark' || (theme === 'system' && sysDark);
   const { section, stats, prefs, routes, poiId, found } = useUi(), nav = useNav((s) => !!s.route), content = useContent(wide), root = useRef<HTMLDivElement>(null), [w, setW] = useState(prefs.panel), side = useRef<HTMLDivElement>(null);
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); }, [dark]);
   useEffect(() => { if (wide) mapApi.setPad({ top: 70, bottom: 40, left: 0, right: 0 }); }, [wide]);

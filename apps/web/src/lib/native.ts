@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 
 /** The Android half of GoTo. Implemented in android/app/src/main/java/cc/thepetals/goto_/GotoPlugin.java */
 export interface NativeFix { t: number; lat: number; lon: number; speed: number | null; heading: number | null; acc: number | null; alt: number | null }
-export interface TrackingStatus { on: boolean; trackId: string | null; background: boolean; batteryExempt: boolean }
+export interface TrackingStatus { battery: number; saving: boolean; on: boolean; trackId: string | null; background: boolean; batteryExempt: boolean }
 export interface GotoNative {
   dbExec(o: { statements: { sql: string; args?: unknown[] }[] }): Promise<void>;
   dbQuery(o: { sql: string; args?: unknown[] }): Promise<{ rows: Record<string, string | number | null>[] }>;
@@ -16,6 +16,7 @@ export interface GotoNative {
   startTracking(o: { auto: boolean; immediately: boolean; splitMinutes: number; intervalMs: number }): Promise<TrackingStatus>;
   stopTracking(): Promise<TrackingStatus>;
   trackingStatus(): Promise<TrackingStatus>;
+  configurePower(o: { saver: 'off' | 'low' | 'on' }): Promise<TrackingStatus>;
   batterySettings(): Promise<void>;
   configureSync(o: { url: string; token: string; deviceId: string }): Promise<void>;
   resolveRedirect(o: { url: string }): Promise<{ url: string; body: string }>;

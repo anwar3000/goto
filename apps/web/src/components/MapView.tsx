@@ -7,6 +7,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { bboxOf, formatCoords, sampleTrack, type LatLon } from '@goto/shared';
 import { useData, settings } from '../store/data.ts';
 import { report, toast, ui, useUi, type Found } from '../store/ui.ts';
+import { usePower } from '../lib/power.ts';
 import { switchTo, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
@@ -194,6 +195,10 @@ export function MapView({ dark }: { dark: boolean }) {
     loadStyle(styleId, dark, googleKey, traffic).then(set).catch((e) => { set(blankStyle(dark)); if (navigator.onLine && live) report(/^Google/.test(e.message) ? e : new Error('The map could not be loaded. Your places still show; try another map in the layers menu.')); });
     return () => { live = false; };
   }, [styleId, dark, googleKey, traffic, online]);
+
+  // Fewer pixels to draw is the largest saving a map can make.
+  const saving = usePower((p) => p.saving);
+  useEffect(() => { ref.current?.setPixelRatio(saving ? Math.min(devicePixelRatio, 1.25) : devicePixelRatio); }, [saving]);
 
   // Two elements: MapLibre sets position: relative on its own container.
   return <div className="absolute inset-0" data-testid="map"><div ref={el} className="h-full w-full" /></div>;
