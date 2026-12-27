@@ -77,7 +77,7 @@ export function useTarget() {
   const poi = useData((s) => s.poi), poiId = useUi((s) => s.poiId), editing = useUi((s) => s.editPoi), found = useUi((s) => s.found), sel = useUi((s) => s.foundSel), planning = useUi((s) => !!s.routes), driving = useNav((s) => !!s.route);
   if (planning || driving) return null;
   const p = poiId ? poi[poiId] : undefined, f = p ? undefined : found.find((x) => x.id === sel);
-  return p ? (editing === p.id ? null : { lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }) : f ? { lat: f.lat, lon: f.lon, name: f.name } : null;
+  return p ? (editing === p.id ? null : { lat: p.lat, lon: p.lon, name: p.name, poiId: p.id }) : f ? { lat: f.lat, lon: f.lon, name: f.name, as: f.googleId ? f.label : undefined } : null;
 }
 /** The other ways to the same place, one touch away during a drive. */
 export function AltRoutes({ strip }: { strip?: boolean }) {

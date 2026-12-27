@@ -8,7 +8,7 @@ const OSM = '© <a href="https://www.openstreetmap.org/copyright" target="_blank
 export const MAP_STYLES: { id: MapStyleId; name: string; note: string; key?: 'google' }[] = [
   { id: 'auto', name: 'Streets', note: 'OpenStreetMap data, follows light and dark' },
   { id: 'osm', name: 'OpenStreetMap', note: 'The classic OSM look' },
-  { id: 'satellite', name: 'Satellite', note: 'Sentinel-2, 10 m detail' },
+  { id: 'satellite', name: 'Satellite', note: 'Free, good for landscapes. Google Satellite is sharper' },
   { id: 'terrain', name: 'Terrain', note: 'Contours and hill shading' },
   { id: 'google', name: 'Google Maps', note: 'Needs your Google key', key: 'google' },
   { id: 'google-sat', name: 'Google Satellite', note: 'Needs your Google key', key: 'google' },
@@ -36,7 +36,8 @@ function googleSession(key: string, body: object): Promise<string> {
 export async function loadStyle(id: MapStyleId, dark: boolean, key?: string, traffic = false): Promise<StyleSpecification> {
   if (id.startsWith('google') && !key) id = 'auto';
   if (id === 'osm') return raster('https://tile.openstreetmap.org/{z}/{x}/{y}.png', OSM, 19);
-  if (id === 'satellite') return raster('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2016_3857/default/g/{z}/{y}/{x}.jpg', '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX (modified Copernicus Sentinel data 2016)', 14);
+  // The free 2016 images are no longer served. Later years are free for non-commercial use only.
+  if (id === 'satellite') return raster('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg', '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by <a href="https://eox.at" target="_blank" rel="noopener">EOX IT Services GmbH</a> (Contains modified Copernicus Sentinel data 2024), CC BY-NC-SA 4.0', 14);
   if (id === 'terrain') return raster('https://a.tile.opentopomap.org/{z}/{x}/{y}.png', `${OSM}, SRTM, style © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)`, 17);
   if (id.startsWith('google')) {
     const type = { google: { mapType: 'roadmap' }, 'google-sat': { mapType: 'satellite', layerTypes: ['layerRoadmap'] }, 'google-terrain': { mapType: 'terrain', layerTypes: ['layerRoadmap'] } }[id as 'google'];

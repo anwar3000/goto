@@ -49,7 +49,7 @@ None needs a key. All can be replaced in Settings, including with your own serve
 | Nearby places | Overpass API | The area you search |
 | Photos of places | Wikimedia Commons | Name and position of a place, when you open its photos or a search result |
 | Routes and kinds of road | Valhalla by FOSSGIS, OSRM when it does not answer; or GraphHopper | Start and destination |
-| Google photos of places | Off. Needs Places API (New) on your key | Name and position of the place you open |
+| Google information and photos of places | Off. Needs Places API (New) on your key | Name and position of the place you open |
 | Google maps and traffic | Off. Needs your own Map Tiles API key | The area you look at |
 
 These are shared public services for light personal use. There is no analytics or tracking of any kind, and recorded routes go only to your own server.

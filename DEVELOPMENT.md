@@ -1,6 +1,6 @@
 # Development status
 
-Version 0.4.0. "Tested" says what actually ran. Nothing here is a placeholder.
+Version 0.4.1. "Tested" says what actually ran. Nothing here is a placeholder.
 
 ## Done
 
@@ -17,6 +17,7 @@ Version 0.4.0. "Tested" says what actually ran. Nothing here is a placeholder.
 | While driving: saved or public places coming up, with live distance; switch to one or add it as a stop | Unit tests, browser with simulated drive and fake services |
 | Search in the side panel, also while driving; free photos of places with credit | Browser with fake services; the photo service answered for Thiruvananthapuram |
 | Where to search: the map in view, or 25 to 300 km around you | Browser; the real services' answers are printed by CI |
+| Google information: nearby places with free chargers, hours, ratings, reviews | Browser with a stand-in service. **Not yet tried with a real key** |
 | Only movement is stored; GPS sleeps when parked; battery saver (off, below 20%, on) | Unit tests, browser, emulated phone. **How much battery it saves has not been measured** |
 | Trips planned by themselves: tick places, best order, round trip, stops shown while driving | Browser |
 | Add place: the pin on the map, or the live location | Browser |

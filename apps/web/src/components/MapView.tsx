@@ -67,11 +67,11 @@ export function MapView({ dark }: { dark: boolean }) {
     const image = (icon: string, color: string, big: boolean) => { const id = `${big ? 'P' : 'p'}:${icon}:${color}`; if (!map.hasImage(id)) map.addImage(id, pinImage(icon, color, big), { pixelRatio: 2 }); return id; };
 
     function drawPois() {
-      const { poi, category } = useData.getState(), { poiId, found, foundSel } = useUi.getState(), sel = poiId ? poi[poiId] : undefined;
+      const { poi, category } = useData.getState(), { poiId, found: all, foundSel, prefs } = useUi.getState(), found = all.filter((x) => !x.googleId || (prefs.mapStyle.startsWith('google') && settings().keys?.google)), sel = poiId ? poi[poiId] : undefined;
       src('pois')?.setData(fc(Object.values(poi).filter((p) => p.id !== poiId && isVisible(p, category)).map((p) => { const l = lookOf(p, category); return pt(p, { id: p.id, name: p.shortName || p.name, color: l.color, img: image(l.icon, l.color, false), fav: p.favorite ? 0 : 1 }); })));
       const look = sel && lookOf(sel, category), f = found.find((x) => x.id === foundSel);
       src('sel')?.setData(fc([...(sel ? [pt(sel, { name: sel.name, img: image(look!.icon, look!.color, true) })] : []), ...(f ? [pt(f, { name: f.name, img: image(f.kind && ICONS[f.kind] ? f.kind : 'pin', '#1D5FA8', true) })] : [])]));
-      src('found')?.setData(fc(found.filter((x) => x.id !== foundSel).map((x) => pt(x, { id: x.id, name: x.name, img: image(x.kind && ICONS[x.kind] ? x.kind : 'pin', '#1D5FA8', false) }))));
+      src('found')?.setData(fc(found.filter((x) => x.id !== foundSel).map((x) => pt(x, { id: x.id, name: x.name, badge: x.badge ?? '', img: image(x.kind && ICONS[x.kind] ? x.kind : 'pin', '#1D5FA8', false) }))));
     }
     function drawLines() {
       const { routes, tracks, stops } = useUi.getState(), nav = useNav.getState();
@@ -97,7 +97,7 @@ export function MapView({ dark }: { dark: boolean }) {
       map.addLayer({ id: 'route-ends', type: 'circle', source: 'route-ends', paint: { 'circle-radius': 9, 'circle-color': ['case', ['==', ['get', 'last'], 1], '#00603F', '#fff'], 'circle-stroke-color': ['case', ['==', ['get', 'last'], 1], '#fff', '#00603F'], 'circle-stroke-width': 3 } });
       map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-radius': 9, 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
       map.addLayer({ id: 'clusters', type: 'circle', source: 'pois', filter: ['has', 'point_count'], paint: { 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5, 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 20, 50, 25] } });
-      map.addLayer({ id: 'found', type: 'symbol', source: 'found', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true } });
+      map.addLayer({ id: 'found', type: 'symbol', source: 'found', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, ...(text ? { ...font, 'text-field': ['get', 'badge'], 'text-size': 13, 'text-offset': [0, 1.5], 'text-anchor': 'top', 'text-allow-overlap': true } : {}) } as any, paint: text ? halo : {} });
       map.addLayer({ id: 'pois', type: 'symbol', source: 'pois', filter: ['!', ['has', 'point_count']], layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, 'symbol-sort-key': ['get', 'fav'], ...(text ? { ...font, 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.7], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 } : {}) } as any, paint: text ? halo : {} });
       map.addLayer({ id: 'sel', type: 'symbol', source: 'sel', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, ...(text ? { ...font, 'text-field': ['get', 'name'], 'text-size': 14, 'text-offset': [0, 1.9], 'text-anchor': 'top', 'text-optional': true } : {}) } as any, paint: text ? halo : {} });
       if (text) {

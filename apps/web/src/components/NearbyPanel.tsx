@@ -7,11 +7,12 @@ import { changeDrive, useNav, viasAhead } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { isVisible, lookOf, matches } from '../lib/pois.ts';
 import { useMapSearch } from '../lib/usesearch.ts';
+import { googleNearby, googleOn } from '../lib/google.ts';
 import { KINDS, discover } from '../lib/places.ts';
 import { Badge, ICONS } from './Icons.tsx';
 import { WebPhotos } from './WebPhotos.tsx';
 
-interface Item extends LatLon { id: string; name: string; icon: string; color: string; poiId?: string; commons?: string; address?: string }
+interface Item extends LatLon { id: string; name: string; icon: string; color: string; poiId?: string; commons?: string; address?: string; googleId?: string; as?: string }
 const anywhere = { ahead: Infinity, around: Infinity, max: 30 };
 const REACH = 25000, REFRESH = 15000;
 
@@ -31,7 +32,8 @@ function useNearby() {
     if (!fix || !moved) return;
     const k = KINDS.find((x) => x.id === kind)!, at = { lat: fix.lat, lon: fix.lon }, dy = REACH / 111195, dx = dy / Math.cos(at.lat * Math.PI / 180), changed = asked.current?.kind !== kind;
     asked.current = { kind, at }; if (changed) { ui({ found: [] }); setState(`Looking for ${k.label.toLowerCase()}`); }
-    discover(k, [at.lon - dx, at.lat - dy, at.lon + dx, at.lat + dy], at).then((f) => { if (asked.current?.at === at && useNav.getState().route) { ui({ found: f }); setState(''); } })
+    const free = () => discover(k, [at.lon - dx, at.lat - dy, at.lon + dx, at.lat + dy], at);
+    (googleOn() ? googleNearby(k, at, REACH).catch(free) : free()).then((f) => { if (asked.current?.at === at && useNav.getState().route) { ui({ found: f }); setState(''); } })
       .catch((e) => { if (asked.current?.kind === kind) setState(changed ? (e as Error).message : ''); });
     // Asked again after every few kilometres, not on every reading.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -43,7 +45,7 @@ function useNearby() {
     if (searching) return [...mine((p) => matches(p, q)), ...found.filter((f) => !skip(f)).map((f): Item => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, address: f.address, icon: f.kind && ICONS[f.kind] ? f.kind : 'pin', color: '#1D5FA8' }))];
     const extra: Item[] = shared && !skip(shared) ? [{ id: shared.id, lat: shared.lat, lon: shared.lon, name: shared.name, icon: 'pin', color: '#1D5FA8' }] : [];
     if (kind === 'saved') return [...extra, ...mine((p) => isVisible(p, cats))];
-    return [...extra, ...found.filter((f) => !skip(f)).map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, commons: f.commons, icon: ICONS[kind] ? kind : 'pin', color: '#1D5FA8' }))];
+    return [...extra, ...found.filter((f) => !skip(f)).map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, name: f.name, commons: f.commons, googleId: f.googleId, as: f.googleId ? f.label : undefined, address: f.googleId ? f.address : undefined, icon: ICONS[kind] ? kind : 'pin', color: '#1D5FA8' }))];
   }, [kind, poi, cats, found, shared, to, via, q, searching]);
   // A shared place shows however far away it is.
   const far = shared && !searching ? items.filter((i) => i.id === shared.id) : [];
@@ -61,7 +63,7 @@ const KindSelect = ({ kind, set, className }: { kind: string; set: (k: string) =
 );
 
 function Choice({ n }: { n: Nearby<Item> }) {
-  const busy = useNav((s) => s.rerouting), go = (stop: boolean) => void changeDrive({ lat: n.place.lat, lon: n.place.lon, name: n.place.name, poiId: n.place.poiId }, stop).catch(report);
+  const busy = useNav((s) => s.rerouting), go = (stop: boolean) => void changeDrive({ lat: n.place.lat, lon: n.place.lon, name: n.place.name, poiId: n.place.poiId, as: n.place.as }, stop).catch(report);
   return <div className="@container"><div className="grid gap-2 @[180px]:grid-cols-2"><button className="btn btn-go !min-h-12 !px-1 text-sm" disabled={busy} onClick={() => go(false)}><Navigation size={16} className="shrink-0 fill-current" />Go here</button><button className="btn !min-h-12 !px-1 text-sm" disabled={busy} onClick={() => go(true)}><Plus size={16} className="shrink-0" />Add stop</button></div></div>;
 }
 const where = (n: Nearby<Item>) => (!n.ahead ? 'around you' : n.off > 250 ? 'ahead, off route' : 'ahead');

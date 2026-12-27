@@ -19,7 +19,7 @@ async function ask(params: Record<string, string>, nearby: boolean, signal: Abor
   });
 }
 
-export interface PhotoQuery extends LatLon { name: string; /** the wikimedia_commons tag from OpenStreetMap */ commons?: string }
+export interface PhotoQuery extends LatLon { googleId?: string; name: string; /** the wikimedia_commons tag from OpenStreetMap */ commons?: string }
 const COMMON = new Set('access entrance the and for near from with temple church mosque masjid road street lane junction beach hotel restaurant cafe museum park garden station hospital view point viewpoint hill hills lake river dam falls waterfall palace fort cave rock cut resort city town village centre center mall shop india kerala important location selected spot'.split(' '));
 /** The words that tell this place from others: no "Temple", "Road" or "Access to". */
 export function nameWords(name: string): string[] {
@@ -58,7 +58,7 @@ export async function googlePhotos(q: PhotoQuery, key: string, signal: AbortSign
   };
   const d = 0.01, corner = (s: number) => ({ latitude: q.lat + s * d, longitude: q.lon + s * d });
   // Asking for the id alone, then the photo list, costs nothing. Only the pictures themselves are counted.
-  const id = (await call('places:searchText', 'places.id', { textQuery: q.name, pageSize: 1, locationRestriction: { rectangle: { low: corner(-1), high: corner(1) } } })).places?.[0]?.id;
+  const id = q.googleId ?? (await call('places:searchText', 'places.id', { textQuery: q.name, pageSize: 1, locationRestriction: { rectangle: { low: corner(-1), high: corner(1) } } })).places?.[0]?.id;
   if (!id) return [];
   return ((await call(`places/${id}`, 'photos')).photos ?? []).slice(0, 6).map((p: any): WebPhoto => {
     const url = `https://places.googleapis.com/v1/${p.name}/media?maxWidthPx=1000&key=${encodeURIComponent(key)}`, who = p.authorAttributions?.[0]?.displayName;

@@ -10,6 +10,7 @@ import { reverse } from '../lib/places.ts';
 import { mergePois, nearbyDuplicate, openPoi, toggleFavorite } from '../lib/pois.ts';
 import { FolderPicker } from './PlacesPanel.tsx';
 import { VoiceButton, addPhotos } from './PoiDetail.tsx';
+import { saveFromGoogle } from './Search.tsx';
 import { create } from 'zustand';
 
 /** The place saved a moment ago, shown on a card with things to add, all of them optional. */
@@ -39,6 +40,7 @@ export function AddPlaceButton() {
     if (pin) {
       const held = pin.id.startsWith('held:'), have = Object.values(useData.getState().poi).find((p) => haversine(p, pin) < 15);
       if (have) { openPoi(have.id); return toast('This place is already saved.', 'info'); }
+      if (pin.googleId) return saveFromGoogle(pin);
       const p = await addPoi({ lat: pin.lat, lon: pin.lon, ...(pin.name === 'Selected spot' ? {} : { name: pin.name }), address: pin.address, city: pin.city, region: pin.region, country: pin.country, website: pin.website, phone: pin.phone, source: held ? 'map' : 'search' });
       ui({ found: held ? [] : useUi.getState().found, foundSel: null, snap: 0 }); return void p;
     }

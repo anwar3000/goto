@@ -22,6 +22,8 @@ export interface Poi extends LatLon {
   color?: string;
   website?: string;
   phone?: string;
+  /** Google's id of the place, the one thing Google allows to be kept. */
+  googleId?: string;
   /** GPS accuracy in metres when captured from the device. */
   accuracy?: number;
   source?: 'gps' | 'manual' | 'link' | 'search' | 'map' | 'import' | 'stop';

@@ -6,7 +6,7 @@ export type Section = 'map' | 'places' | 'trips' | 'history' | 'favorites' | 'se
 export type SortMode = 'nearest' | 'farthest' | 'az' | 'za' | 'manual' | 'road';
 export type RefPoint = 'gps' | 'map' | string; // string = a place id
 export type MapStyleId = 'auto' | 'osm' | 'satellite' | 'terrain' | 'google' | 'google-sat' | 'google-terrain';
-export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; bbox?: [number, number, number, number] }
+export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; /** from Google: shown on its map only, never stored */ googleId?: string; label?: string; badge?: string; bbox?: [number, number, number, number] }
 export interface ShownTrack { id: string; color: string; points: TrackPoint[] }
 
 interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; welcomed: boolean; saver: 'off' | 'low' | 'on'; useSmallStep: boolean }
@@ -24,7 +24,7 @@ interface UiState {
   found: Found[]; foundTitle: string; foundSel: string | null;
   /** The map is asking for a location: tapping it answers. */
   pick: { title: string; done: (p: LatLon | null) => void } | null;
-  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean; path?: Route } | null;
+  routes: { routes: Route[]; sel: number; to: { name: string; poiId?: string; as?: string } & LatLon; via: (LatLon & { name: string })[]; from?: LatLon; busy?: boolean; ignored?: boolean; path?: Route } | null;
   /** the search field of the folded screen during a drive */
   navSearch: boolean;
   /** the other ways are shown during a drive, only after asking for them */

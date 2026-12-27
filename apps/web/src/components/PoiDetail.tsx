@@ -12,6 +12,7 @@ import { folderPath, shrinkPhoto } from '../lib/files.ts';
 import { clock, dayName } from '../lib/format.ts';
 import { Badge } from './Icons.tsx';
 import { Modal } from './Dialogs.tsx';
+import { GoogleInfo } from './GoogleInfo.tsx';
 import { WebPhotos } from './WebPhotos.tsx';
 import { FolderPicker, LookPicker } from './PlacesPanel.tsx';
 
@@ -71,6 +72,7 @@ export function PoiDetail({ id }: { id: string }) {
       <div className="grid gap-2 @[160px]:grid-cols-3">
         {([['Edit', Pencil, () => ui({ editPoi: id })], ['Folders', Folder, () => setFolders(true)], ['Share', Share2, () => void share(p.name, `${p.name}\n${googleMapsLink(p)}`)]] as const).map(([label, I, run]) => <button key={label} className="flex min-h-11 min-w-0 items-center @[160px]:min-h-14 @[160px]:flex-col justify-center gap-1 rounded-lg bg-raised text-[12.5px] leading-none font-semibold" onClick={run}><I size={18} aria-hidden />{label}</button>)}
       </div>
+      <div className="mt-3 empty:hidden"><GoogleInfo of={p} /></div>
       {(p.description || p.notes) && <p className="mt-4 whitespace-pre-wrap">{[p.description, p.notes].filter(Boolean).join('\n\n')}</p>}
       {(p.categoryIds.some((c) => cats[c]) || p.tags.length > 0) && <div className="mt-3 flex flex-wrap gap-1.5">{p.categoryIds.filter((c) => cats[c]).map((c) => <span key={c} className="inline-flex items-center gap-1.5 rounded-md bg-raised py-1 pr-2 pl-1 text-sm font-semibold"><Badge icon={cats[c].icon ?? 'folder'} color={cats[c].color} size={20} />{folderPath(c, cats)}</span>)}{p.tags.map((t) => <span key={t} className="rounded-md bg-raised px-2 py-1 text-sm">#{t}</span>)}</div>}
       <dl className="mt-4 border-t border-line">

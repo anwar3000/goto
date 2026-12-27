@@ -7,7 +7,8 @@ import { startRecording, useRec } from '../lib/recorder.ts';
 import { patch, save, settings } from './data.ts';
 import { toast, ui, useUi } from './ui.ts';
 
-type Dest = LatLon & { name: string; poiId?: string };
+/** `as`: what to call it in the history, when the name shown may not be kept. */
+type Dest = LatLon & { name: string; poiId?: string; as?: string };
 /** Another way to the same place that can still be taken from here, with what is left of it. */
 export interface Alt { route: Route; ms: number; m: number }
 interface NavState { alts: Alt[]; route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string }
@@ -119,7 +120,7 @@ export async function startDrive(record: boolean): Promise<void> {
   const r = useUi.getState().routes;
   if (!r) return;
   if (useNav.getState().route) stopDrive();
-  const h: NavHistory = { id: crypto.randomUUID(), name: r.to.name, lat: r.to.lat, lon: r.to.lon, poiId: r.to.poiId, startedAt: Date.now(), distance: r.routes[r.sel].distance };
+  const h: NavHistory = { id: crypto.randomUUID(), name: r.to.as ?? r.to.name, lat: r.to.lat, lon: r.to.lon, poiId: r.to.poiId, startedAt: Date.now(), distance: r.routes[r.sel].distance };
   looked = 0; useNav.setState({ route: r.routes[r.sel], alts: others(r), to: r.to, via: r.via, progress: null, arrived: false, rerouting: false, historyId: h.id });
   ui({ routes: null, found: [], foundSel: null, navSel: null, altsOpen: false, snap: 0, section: 'map', follow: true });
   strayed = 0; spoken = '';
@@ -189,7 +190,7 @@ export async function changeDrive(place: Dest, onTheWay: boolean): Promise<void>
     let historyId = old.historyId;
     if (!onTheWay) {
       await patch('nav', old.historyId, { endedAt: Date.now(), arrived: old.arrived });
-      const h: NavHistory = { id: crypto.randomUUID(), name: to.name, lat: to.lat, lon: to.lon, poiId: to.poiId, startedAt: Date.now(), distance: route.distance };
+      const h: NavHistory = { id: crypto.randomUUID(), name: to.as ?? to.name, lat: to.lat, lon: to.lon, poiId: to.poiId, startedAt: Date.now(), distance: route.distance };
       await save('nav', h); historyId = h.id;
     }
     strayed = 0; spoken = '';

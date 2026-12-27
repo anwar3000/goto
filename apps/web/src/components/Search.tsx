@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, MapPin, Search as SearchIcon, X } from 'lucide-react';
 import { bboxOf, formatCoords, formatDistance, haversine, parseLocation } from '@goto/shared';
 import { newPoi, save, saveMany, settings, useData, useSettings, type Change } from '../store/data.ts';
-import { pickOnMap, report, toast, ui, useUi, type Found } from '../store/ui.ts';
+import { pickOnMap, prompt, report, toast, ui, useUi, type Found } from '../store/ui.ts';
 import { useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { mapApi } from '../lib/mapapi.ts';
@@ -11,6 +11,8 @@ import { lookOf, matches, openPoi } from '../lib/pois.ts';
 import { addPoi } from './AddPlace.tsx';
 import { Badge, ICONS } from './Icons.tsx';
 import { Empty } from './Dialogs.tsx';
+import { GoogleInfo } from './GoogleInfo.tsx';
+import { googleArea, googleOn } from '../lib/google.ts';
 import { WebPhotos } from './WebPhotos.tsx';
 import { FolderPicker } from './PlacesPanel.tsx';
 
@@ -55,6 +57,18 @@ export function openFound(list: Found[], title: string, r: Found) {
   if (r.bbox) mapApi.fit(r.bbox, 15); else mapApi.fly(r, 15);
 }
 
+const low = (l: string) => (/^[A-Z]{2}/.test(l) ? l : l.toLowerCase());
+/** Through Google when the user turned that on, otherwise, or if Google refuses, from the free map. */
+async function findKind(k: (typeof KINDS)[number], b: [number, number, number, number], c: { lat: number; lon: number }, me: { lat: number; lon: number } | null) {
+  if (googleOn()) try { return await googleArea(k, b, c, me); } catch (e) { toast(`${(e as Error).message} Showing the free map's places instead.`, 'error'); }
+  return discoverArea(k, b, c, me);
+}
+/** A place found through Google is saved under a name of the user's own; Google allows only its id to be kept. */
+export async function saveFromGoogle(f: Found, cat: string | null = null) {
+  const have = Object.values(useData.getState().poi).find((p) => p.googleId === f.googleId); if (have) { openPoi(have.id); return toast('This place is already saved.', 'info'); }
+  const name = await prompt('Name this place', 'Your name for it', f.label ?? '', 'Save place'); if (!name) return;
+  const p = newPoi({ lat: f.lat, lon: f.lon, name, googleId: f.googleId, icon: f.kind && ICONS[f.kind] ? f.kind : undefined, source: 'search', categoryIds: cat ? [cat] : [] }); await save('poi', p); toast(`Saved ${name}`); openPoi(p.id);
+}
 export function SearchBox({ children }: { children?: React.ReactNode }) {
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [res, setRes] = useState<Found[]>([]), [state, setState] = useState<'idle' | 'busy' | 'none' | string>('idle'), input = useRef<HTMLInputElement>(null);
   const poi = useData((s) => s.poi), cats = useData((s) => s.category), { units } = useSettings();
@@ -68,10 +82,10 @@ export function SearchBox({ children }: { children?: React.ReactNode }) {
   const close = () => { setOpen(false); setQ(''); input.current?.blur(); };
   const kind = async (k: (typeof KINDS)[number]) => {
     const b = mapApi.bounds(), c = mapApi.center(), me = useLoc.getState().fix; if (!b || !c) return;
-    close(); toast(`Looking for ${k.label.toLowerCase()} ${areaText()}`, 'info');
+    close(); toast(`Looking for ${low(k.label)} ${areaText()}`, 'info');
     try {
-      const { found: f, widened } = await discoverArea(k, b, c, me); if (!f.length) return toast(`No ${k.label.toLowerCase()} ${settings().searchKm ? areaText() : 'within 25 km'}.`, 'info');
-      if (widened) toast(`No ${k.label.toLowerCase()} in view. These are the nearest.`, 'info');
+      const { found: f, widened } = await findKind(k, b, c, me); if (!f.length) return toast(`No ${low(k.label)} ${settings().searchKm ? areaText() : 'within 25 km'}.`, 'info');
+      if (widened) toast(`No ${low(k.label)} in view. These are the nearest.`, 'info');
       ui({ found: f, foundTitle: k.label, foundSel: null, poiId: null, routes: null, snap: 1, section: 'map', follow: false });
       if (f.filter((p) => p.lon > b[0] && p.lon < b[2] && p.lat > b[1] && p.lat < b[3]).length < 3) { const x = bboxOf(f.slice(0, settings().searchKm ? 100 : 6)); if (x) mapApi.fit(x, 15); }
     } catch (e) { report(e); }
@@ -100,7 +114,7 @@ export function FoundPanel() {
   const { found, foundTitle, foundSel } = useUi(), { units } = useSettings(), [saving, setSaving] = useState<Found[] | null>(null), fix = useLoc((s) => s.fix), sel = found.find((f) => f.id === foundSel);
   const asPoi = (f: Found, cat: string | null) => newPoi({ lat: f.lat, lon: f.lon, name: f.name, address: f.address, city: f.city, region: f.region, country: f.country, website: f.website, phone: f.phone, source: f.id.startsWith('held:') ? 'map' : 'search', categoryIds: cat ? [cat] : [] });
   async function store(list: Found[], cat: string | null) {
-    setSaving(null);
+    setSaving(null); if (list[0].googleId) return saveFromGoogle(list[0], cat);
     const have = Object.values(useData.getState().poi), fresh = list.filter((f) => !have.some((p) => p.name === f.name && haversine(p, f) < 40));
     if (list.length === 1) { const p = asPoi(list[0], cat); if (!fresh.length) return toast('You already have this place.', 'info'); await save('poi', p); toast(`Saved ${p.name}`); openPoi(p.id); return; }
     await saveMany(fresh.map((f): Change => ({ type: 'poi', data: asPoi(f, cat) }))); toast(`Saved ${fresh.length} places${fresh.length < list.length ? `, ${list.length - fresh.length} were already there` : ''}`); ui({ found: [], snap: 0 });
@@ -109,12 +123,12 @@ export function FoundPanel() {
   if (sel) return (
     <div className="px-4 pb-6"><div className="flex items-start"><button className="icon-btn -ml-3" aria-label="Back to results" onClick={() => ui(found.length > 1 ? { foundSel: null } : { found: [], foundSel: null, snap: 0 })}><ArrowLeft /></button><div className="min-w-0 pt-2"><h2 className="text-xl leading-tight">{sel.name}</h2><p className="selectable text-muted">{sel.address}</p>{sel.id.startsWith('held:') && <p className="num text-sm text-muted">{formatCoords(sel)}</p>}</div></div>
       <div className="mt-3 grid grid-cols-2 gap-2"><button className="btn" onClick={() => setSaving([sel])}>Save place</button><button className="btn" onClick={() => { if (sel.bbox) mapApi.fit(sel.bbox); else mapApi.fly(sel, 13); ui({ found: [], foundSel: null, snap: 0 }); toast('Tap the search box to find hotels, chargers and more in this area.', 'info'); }}>Explore here</button></div>
-      <div className="mt-4"><WebPhotos of={sel} /></div>
+      <div className="mt-4"><GoogleInfo of={sel} /><WebPhotos of={sel} /></div>
       {saving && <FolderPicker title="Save in folder" onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );
   return (
     <div className="pb-4"><div className="flex items-center gap-1 px-4"><h2 className="flex-1 truncate text-lg">{foundTitle}</h2><span className="num text-muted">{found.length}</span><button className="icon-btn -mr-2" aria-label="Clear results" onClick={() => ui({ found: [], snap: 0 })}><X /></button></div>
-      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = mapApi.center(); if (k && b && c) void discover(k, b, c).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button><button className="btn" onClick={() => setSaving(found)}>Save all</button></div>
+      <div className="grid grid-cols-2 gap-2 px-4 pb-2"><button className="btn" onClick={() => { const k = KINDS.find((x) => x.label === foundTitle), b = mapApi.bounds(), c = mapApi.center(); if (k && b && c) void (found[0]?.googleId ? googleArea(k, b, c, null).then((x) => x.found) : discover(k, b, c)).then((f) => (f.length ? ui({ found: f }) : toast('Nothing found in this area.', 'info'))).catch(report); else if (c) void geocode(foundTitle, c).then((f) => showFound(f, foundTitle)).catch(report); }}>Search this area</button>{found[0]?.googleId ? <p className="self-center text-xs text-muted" translate="no">Google Maps</p> : <button className="btn" onClick={() => setSaving(found)}>Save all</button>}</div>
       {found.map((f) => <Item key={f.id} f={f} />)}{saving && <FolderPicker title={`Save ${saving.length} places in`} onClose={() => setSaving(null)} onPick={(c) => void store(saving, c).catch(report)} />}</div>
   );
 }
