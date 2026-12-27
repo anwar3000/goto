@@ -28,7 +28,7 @@ function showTrip(t: Trip) {
   if (t.stops.length < 2) { ui({ routes: null }); if (t.stops[0]) mapApi.fly(t.stops[0], 12); return; }
   const points = t.route ? decodePolyline(t.route.polyline) : t.stops, last = t.stops.at(-1)!;
   // Drawn as finished tracks rather than a drivable route, so nothing suggests navigation has begun.
-  ui({ routes: null, follow: false, tracks: t.route ? [{ id: t.id, color: '#00804F', points: points.map((p, i) => ({ ...p, t: i, speed: null, heading: null, acc: null, alt: null })) }] : [], stops: t.stops.map((s) => ({ id: s.id, trackId: t.id, lat: s.lat, lon: s.lon, arriveAt: 0, departAt: null, tzOffset: 0 })) });
+  ui({ routes: null, follow: false, tracks: t.route ? [{ id: t.id, color: '#8B2CF5', points: points.map((p, i) => ({ ...p, t: i, speed: null, heading: null, acc: null, alt: null })) }] : [], stops: t.stops.map((s) => ({ id: s.id, trackId: t.id, lat: s.lat, lon: s.lon, arriveAt: 0, departAt: null, tzOffset: 0 })) });
   const b = bboxOf([...points, last]); if (b) mapApi.fit(b);
 }
 

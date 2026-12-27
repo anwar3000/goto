@@ -93,8 +93,8 @@ export function MapView({ dark }: { dark: boolean }) {
       map.addLayer({ id: 'tracks', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
       map.addLayer({ id: 'live', type: 'line', source: 'live', layout: round, paint: { 'line-color': '#C2261C', 'line-width': 4 } });
       map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 12 } });
-      map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['case', ['==', ['get', 'main'], 1], '#00804F', '#8A9A91'], 'line-width': ['case', ['==', ['get', 'main'], 1], 8, 6] } });
-      map.addLayer({ id: 'route-ends', type: 'circle', source: 'route-ends', paint: { 'circle-radius': 9, 'circle-color': ['case', ['==', ['get', 'last'], 1], '#00603F', '#fff'], 'circle-stroke-color': ['case', ['==', ['get', 'last'], 1], '#fff', '#00603F'], 'circle-stroke-width': 3 } });
+      map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['case', ['==', ['get', 'main'], 1], '#8B2CF5', '#8A9A91'], 'line-width': ['case', ['==', ['get', 'main'], 1], 8, 6] } });
+      map.addLayer({ id: 'route-ends', type: 'circle', source: 'route-ends', paint: { 'circle-radius': 9, 'circle-color': ['case', ['==', ['get', 'last'], 1], '#6A14D1', '#fff'], 'circle-stroke-color': ['case', ['==', ['get', 'last'], 1], '#fff', '#6A14D1'], 'circle-stroke-width': 3 } });
       map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-radius': 9, 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
       map.addLayer({ id: 'clusters', type: 'circle', source: 'pois', filter: ['has', 'point_count'], paint: { 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5, 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 20, 50, 25] } });
       map.addLayer({ id: 'found', type: 'symbol', source: 'found', layout: { 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, ...(text ? { ...font, 'text-field': ['get', 'badge'], 'text-size': 13, 'text-offset': [0, 1.5], 'text-anchor': 'top', 'text-allow-overlap': true } : {}) } as any, paint: text ? halo : {} });
@@ -103,7 +103,7 @@ export function MapView({ dark }: { dark: boolean }) {
       if (text) {
         map.addLayer({ id: 'cluster-n', type: 'symbol', source: 'pois', filter: ['has', 'point_count'], layout: { ...font, 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 13, 'text-allow-overlap': true } as any, paint: { 'text-color': '#fff' } });
         map.addLayer({ id: 'stop-n', type: 'symbol', source: 'stops', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#fff' } });
-        map.addLayer({ id: 'via-n', type: 'symbol', source: 'route-ends', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#00603F' } });
+        map.addLayer({ id: 'via-n', type: 'symbol', source: 'route-ends', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#6A14D1' } });
       }
       drawPois(); drawLines(); drawLive();
     }
