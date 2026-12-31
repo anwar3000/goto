@@ -135,4 +135,4 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 25
-        with: { api-level: 35, arch: x86_64, target: google_apis, profile: pixel_7, working-directory: apps/web/android, script: ./smoke/recorder.sh }
+        with: { api-level: 35, arch: x86_64, target: google_apis, profile: pixel_7, working-directory: apps/web/android, script: ./smoke/drive.sh }
