@@ -122,11 +122,13 @@ export function MapView({ dark }: { dark: boolean }) {
       if (!fix) return;
       const nav = useNav.getState(), p = nav.progress && nav.progress.offRoute < 30 ? nav.progress.snapped : fix;
       me.setLngLat([p.lon, p.lat]); if (!placed) { me.addTo(map); placed = true; }
-      const moving = fix.heading !== null && (fix.speed ?? 0) > 1;
-      meEl.style.setProperty('--arrow', moving ? 'block' : 'none'); if (moving) me.setRotation(fix.heading!);
+      const real = fix.heading !== null && (fix.speed ?? 0) > 1, road = p !== fix ? nav.progress!.bearing : null;
+      // The road's own direction is steadier than the receiver's, unless the car clearly goes the other way.
+      const turn = road !== null && !(real && Math.abs(((fix.heading! - road + 540) % 360) - 180) > 60) ? road : real ? fix.heading! : null, moving = turn !== null;
+      meEl.style.setProperty('--arrow', moving ? 'block' : 'none'); if (moving) me.setRotation(turn!);
       meEl.dataset.stale = status === 'searching' ? '1' : '0';
       if (!useUi.getState().follow || useUi.getState().pick) return;
-      if (nav.route) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16), bearing: moving ? fix.heading! : map.getBearing(), pitch: 45, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 60, left: 0, right: 0 }, duration: 900, easing: (t) => t });
+      if (nav.route) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16), bearing: turn ?? map.getBearing(), pitch: 45, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 60, left: 0, right: 0 }, duration: 900, easing: (t) => t });
       else if (first) { first = false; map.jumpTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14), padding: mapApi.pad() }); }
       else if (!map.isMoving()) map.easeTo({ center: [p.lon, p.lat], padding: mapApi.pad(), duration: 600 });
     };
@@ -146,12 +148,15 @@ export function MapView({ dark }: { dark: boolean }) {
         if (s.replay !== o.replay || s.tracks !== o.tracks) drawCar();
         if (s.follow && !o.follow && useNav.getState().route) drawMe();
       }),
-      useNav.subscribe((s, o) => { if (s.alts.length !== o.alts.length || s.alts.some((x, i) => x.route !== o.alts[i].route)) drawLines(); if (s.route !== o.route) { drawLines(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
+      useNav.subscribe((s, o) => { if (s.alts.length !== o.alts.length || s.alts.some((x, i) => x.route !== o.alts[i].route)) drawLines(); if (s.route !== o.route) { drawLines(); if (s.route) drawMe(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
       useRec.subscribe(drawLive), useLoc.subscribe(drawMe),
     ];
     drawMe(); // the first position may have arrived before the map did
 
-    for (const ev of ['dragstart', 'wheel'] as const) map.on(ev, () => { if (useUi.getState().follow) ui({ follow: false }); });
+    // During a drive the map comes back by itself a while after it was last touched, unless something is being looked at.
+    let back: ReturnType<typeof setTimeout> | undefined;
+    const comeBack = () => { clearTimeout(back); back = setTimeout(() => { const u = useUi.getState(); if (ref.current !== map || !useNav.getState().route || u.follow) return; if (u.routes || u.poiId || u.foundSel || u.navSel || u.pick || u.altsOpen || u.navSearch || u.replay) comeBack(); else ui({ follow: true }); }, 12000); };
+    for (const ev of ['dragstart', 'wheel'] as const) map.on(ev, () => { if (useUi.getState().follow) ui({ follow: false }); comeBack(); });
     map.on('moveend', () => { const c = map.getCenter(); try { localStorage.setItem('goto.view', JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch { /* not remembered */ } });
     const hit = (p: { x: number; y: number }, layers: string[]) => { const l = layers.filter((x) => map.getLayer(x)); return l.length ? map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: l }) : []; };
     // Press and hold drops a pin. The tap that ends the hold must not count as a tap.

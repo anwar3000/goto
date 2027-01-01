@@ -141,6 +141,22 @@ test('Drive me: route, turn-by-turn, rerouting, arrival and a recorded journey',
   expect((await stored(page, 'points')).length).toBeGreaterThan(8); expect((await recs(page, 'nav'))[0]).toMatchObject({ name: 'Airport', arrived: true });
 });
 
+test('spoken directions, driving back along the route, and a map that follows again', async ({ page }) => {
+  await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 }); await page.waitForTimeout(200);
+  await page.evaluate(() => { const w = window as any; w.said = []; speechSynthesis.speak = (u) => { w.said.push(u.text); }; });
+  const said = () => page.evaluate(() => (window as any).said as string[]);
+  await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Drive me' }).click();
+  const bar = page.getByRole('region', { name: 'Navigation' }); await expect(bar).toContainText('Turn right onto Airport Road');
+  await expect.poll(async () => (await said())[0]).toMatch(/^.+\. Continue for 1\.\d kilometres, then turn right onto Airport Road$/);
+  const box = (await page.getByTestId('map').boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height * 0.5;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 90, y + 40, { steps: 6 }); await page.mouse.up();
+  const mine = page.getByRole('button', { name: 'Go to my location' }); await expect(mine).toHaveAttribute('aria-pressed', 'false'); await expect(mine).toHaveAttribute('aria-pressed', 'true', { timeout: 20000 });
+  await drive(page, [[8.53, 76.9366], [8.538, 76.9366], [8.5397, 76.9366]], 200);
+  const all = await said(); expect(all.slice(1, 3)).toEqual([expect.stringMatching(/^In 2\d\d metres, turn right onto Airport Road$/), expect.stringMatching(/^Turn right onto Airport Road/)]);
+  const again = page.waitForRequest(/\/route/); await drive(page, Array.from({ length: 6 }, (_, i) => [8.536 - i * 0.0003, 76.9366] as [number, number]), 200); await again;
+  await expect.poll(async () => (await said()).some((t) => t.startsWith('New route.'))).toBe(true);
+});
+
 const gpx = () => { // 26 December: 6 km, a 20 minute stop at the hotel, 3 km more
   let t = Date.parse('2026-12-20T04:00:00Z'), lat = 8.5, s = ''; const add = (sec: number) => { s += `<trkpt lat="${lat.toFixed(6)}" lon="76.9"><time>${new Date(t).toISOString()}</time></trkpt>`; t += sec * 1000; };
   for (let i = 0; i < 300; i++) { add(1); lat += 0.00018; } for (let i = 0; i < 40; i++) add(30); for (let i = 0; i < 150; i++) { add(1); lat += 0.00018; } add(1);
@@ -186,7 +202,7 @@ test('sync: offline work reaches a second device, and a deleted journey is erase
   await tab(two, 'History').click(); await two.getByLabel('Month', { exact: true }).selectOption('12'); await two.getByLabel('Year', { exact: true }).selectOption('2026'); await expand(two); await two.getByRole('button', { name: /20 December, 1/ }).click(); await expect(two.getByRole('region', { name: /^Journey at/ })).toBeVisible();
   await expect.poll(async () => (await stored(two, 'points')).length).toBe((await stored(page, 'points')).length); // every point, fetched on demand
   await tab(two, 'Places').click(); await two.getByRole('button', { name: /^Important Location/ }).click(); await expand(two); await expect(two.getByRole('button', { name: 'Open photo' })).toBeVisible();
-  await tab(two, 'History').click(); await expand(two); await two.getByRole('button', { name: /20 December, 1/ }).click(); await two.getByRole('button', { name: 'Delete this journey' }).click(); await two.getByRole('button', { name: 'Delete journey' }).click(); await expect(two.getByText('Journey deleted')).toBeVisible();
+  await tab(two, 'History').click(); await two.getByLabel('Month', { exact: true }).selectOption('12'); await two.getByLabel('Year', { exact: true }).selectOption('2026'); await expand(two); await two.getByRole('button', { name: /20 December, 1/ }).click(); await two.getByRole('button', { name: 'Delete this journey' }).click(); await two.getByRole('button', { name: 'Delete journey' }).click(); await expect(two.getByText('Journey deleted')).toBeVisible();
   await expect.poll(async () => { await tab(page, 'Settings').click(); await page.getByRole('button', { name: 'Sync now' }).click().catch(() => {}); return (await stored(page, 'points')).length; }, { timeout: 15000, intervals: [1500] }).toBe(0);
   await ctx.close();
 });

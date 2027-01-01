@@ -13,8 +13,9 @@ let watch: number | null = null, stale: ReturnType<typeof setInterval> | null = 
 
 function take(p: TrackPoint) {
   arrived = Date.now();
+  // Where this is on the route is worked out first, so the map shows this reading and not the one before.
+  listeners.forEach((f) => { try { f(p); } catch (e) { console.error(e); } });
   useLoc.setState({ fix: p, speed: filter.push(p.t, p.speed, p.acc), status: p.acc !== null && p.acc > 40 ? 'poor' : 'good' });
-  listeners.forEach((f) => f(p));
 }
 
 export async function startLocation(): Promise<void> {

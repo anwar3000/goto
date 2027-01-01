@@ -21,6 +21,8 @@ export interface GotoNative {
   configureSync(o: { url: string; token: string; deviceId: string }): Promise<void>;
   resolveRedirect(o: { url: string }): Promise<{ url: string; body: string }>;
   speak(o: { text: string }): Promise<void>;
+  voiceSettings(): Promise<void>;
+  /** During directions: screen on, voice ready, and the position kept coming when another app is in front. */
   keepAwake(o: { on: boolean }): Promise<void>;
   openUrl(o: { url: string }): Promise<{ opened: boolean }>;
   shareText(o: { title: string; text: string }): Promise<void>;
@@ -29,6 +31,7 @@ export interface GotoNative {
   appInfo(): Promise<{ version: string; build: number }>;
   addListener(e: 'location', f: (x: NativeFix) => void): Promise<PluginListenerHandle>;
   addListener(e: 'track', f: (x: { trackId: string | null; ended: string | null }) => void): Promise<PluginListenerHandle>;
+  addListener(e: 'voice', f: (x: { problem: 'volume' | 'engine' }) => void): Promise<PluginListenerHandle>;
   addListener(e: 'shared', f: () => void): Promise<PluginListenerHandle>;
 }
 export const isNative = Capacitor.isNativePlatform();

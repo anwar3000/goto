@@ -2,7 +2,9 @@
 # Drives a route with turns on an emulator: the sign must count down, the voice must speak, also with another app in front.
 set -uo pipefail
 P=cc.thepetals.gotoapp; BAD=0
-page() { node smoke/page.mjs "$1"; }
+# The emulator's connection drops now and then: try again instead of failing on that
+adb() { local n; for n in 1 2 3 4; do timeout 150 "$(type -P adb)" "$@" && return 0; sleep 3; timeout 60 "$(type -P adb)" wait-for-device; done; return 1; }
+page() { node smoke/page.mjs "$1" 2>/dev/null || { sleep 2; node smoke/page.mjs "$1"; }; }
 check() { if [ "$2" = yes ]; then echo "ok: $1"; else echo "FAILED: $1"; BAD=1; fi; }
 has() { grep -q -- "$1" <<<"$2" && echo yes || echo no; }
 wait_for() { for _ in $(seq 40); do page 'document.body.innerText' 2>/dev/null | grep -q "$1" && return 0; sleep 2; done; echo "never saw: $1"; page 'document.body.innerText' || true; return 1; }
@@ -10,9 +12,9 @@ sign() { page '(document.querySelector("section[aria-label=Navigation]")||{inner
 click() { page "[...document.querySelectorAll('button')].find((b)=>b.innerText.trim()=='$1'||b.getAttribute('aria-label')=='$1').click()"; }
 fix() { adb emu geo fix "$1" "$2" 10 9 25 >/dev/null; sleep 1; }
 north() { for i in $(seq "$1" "$2"); do fix 76.9000 "$(awk "BEGIN{printf \"%.5f\", 8.5+$i*0.00015}")"; done; }
-said() { adb logcat -d | grep -E "GoTo +: voice|methodName: speak|methodData.*text|TextToSpeech|TTS" | tail -"${1:-25}"; }
+voice() { adb shell "logcat -d -s GoTo:* | grep -c 'voice: $1'; true" | tr -d '\r' | tail -1; }
+log() { adb shell "logcat -d -s GoTo:* AndroidRuntime:E | tail -40"; }
 
-adb root >/dev/null; sleep 3; adb wait-for-device
 adb install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null
 start() {
   adb shell pm clear $P >/dev/null; adb logcat -c
@@ -33,16 +35,20 @@ check "the distance counts down" "$([ "$a" != "$b" ] && has 'Turn right' "$b")"
 north 51 65; adb shell screencap -p /sdcard/drive.png; adb pull /sdcard/drive.png /tmp/drive.png >/dev/null 2>&1
 for i in $(seq 1 12); do fix "$(awk "BEGIN{printf \"%.5f\", 76.9+$i*0.00015}")" 8.51; done
 c=$(sign); echo "sign: $c"; check "after the turn the next step shows" "$(has 'arrive' "$c")"
-said 60
+n=$(voice speaking); echo "spoken: $n"; check "the voice speaks the directions" "$([ "${n:-0}" -ge 4 ] && echo yes || echo no)"; log
 
 echo "--- a drive without recording, with another app in front"
-start; page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record automatically'; page 'document.querySelector("[role=switch]").click()'; sleep 1; click 'Turn off' || true; sleep 1; click 'Stop recording' || true; sleep 3
-page '(()=>{const k=Object.keys(localStorage);return JSON.stringify(k.map((x)=>[x,localStorage[x].slice(0,300)]))})()'
+start; page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="History").click()'; wait_for 'Record automatically'; page 'document.querySelector("[role=switch]").click()'; wait_for 'Stop automatic recording'; page '[...document.querySelectorAll("dialog button")].find((b)=>b.innerText=="Stop recording").click()'; sleep 4
+check "recording is off" "$(adb shell dumpsys activity services $P | grep -q isForeground=true && echo no || echo yes)"
 page '[...document.querySelectorAll("nav button")].find((b)=>b.innerText.trim()=="Map").click()'
-go; click 'Recording' >/dev/null 2>&1; adb shell dumpsys activity services $P | grep -c isForeground=true
+adb shell am start -a android.intent.action.VIEW -d "'geo:8.51,76.91?q=8.51,76.91(Lighthouse)'" $P >/dev/null; wait_for 'Lighthouse' || exit 1
+click 'Choose a route'; wait_for 'Record this journey'; page '[...document.querySelectorAll("[role=switch]")].find((b)=>b.innerText.includes("Record this journey")||(b.getAttribute("aria-label")||"").includes("Record this journey")).click()'; click 'Start navigation'; sleep 4
 north 1 10; echo "sign: $(sign)"; adb shell input keyevent KEYCODE_HOME; sleep 2; adb logcat -c
-north 11 62; s=$(sign); echo "sign while hidden: $s"; said 25
+north 11 62; s=$(sign); echo "sign while hidden: $s"; n=$(voice speaking); echo "spoken while hidden: $n"; log
+check "the voice goes on with another app in front" "$([ "${n:-0}" -ge 1 ] && echo yes || echo no)"
+adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 2; echo "recording label: $(page 'document.body.innerText.includes("still being recorded")')"
+click 'Stop'; sleep 3; check "nothing keeps running after Stop" "$(adb shell dumpsys activity services $P | grep -q isForeground=true && echo no || echo yes)"
 check "directions go on with another app in front" "$(grep -qE '^(([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-9][0-9]) m) ' <<<"$s" && echo yes || echo no)"
-adb logcat -d | grep -E "FATAL EXCEPTION" && BAD=1
+adb shell "logcat -d -s AndroidRuntime:E" | grep "FATAL EXCEPTION" && BAD=1
 adb shell pm clear $P >/dev/null
 exit $BAD

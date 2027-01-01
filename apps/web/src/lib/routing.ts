@@ -15,10 +15,14 @@ async function call(url: string, init?: RequestInit): Promise<any> {
 const finish = (provider: string, points: LatLon[], distance: number, duration: number, steps: RouteStep[], summary?: string): Route => ({ provider, points, cum: cumulative(points), distance, duration, steps, summary });
 const ll = (p: LatLon) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`;
 
+/** The way the car is going, so that a new route does not begin with driving backwards. */
+const going = (p: LatLon & { heading?: number | null; speed?: number | null }) => (p.heading != null && (p.speed ?? 0) > 3 ? Math.round(p.heading) % 360 : null);
+
 const osrm: Engine = {
   async route(pts, alternatives) {
     const b = (settings().endpoints?.osrm || 'https://routing.openstreetmap.de/routed-car').replace(/\/+$/, '');
-    const j = await call(`${b}/route/v1/driving/${pts.map(ll).join(';')}?overview=full&geometries=polyline&steps=true&alternatives=${alternatives && pts.length === 2 ? 3 : 'false'}`);
+    const u = `${b}/route/v1/driving/${pts.map(ll).join(';')}?overview=full&geometries=polyline&steps=true&alternatives=${alternatives && pts.length === 2 ? 3 : 'false'}`, h = going(pts[0]);
+    const j = h === null ? await call(u) : await call(`${u}&bearings=${h},60${';'.repeat(pts.length - 1)}`).catch(() => call(u));
     return j.routes.map((r: any) => {
       const points = decodePolyline(r.geometry), cum = cumulative(points), scale = cum[cum.length - 1] / (r.distance || 1);
       const steps: RouteStep[] = []; let at = 0;
@@ -49,7 +53,7 @@ const costing = (c: RouteChoice, big: boolean) => {
     : { costing: 'auto', costing_options: { auto: tolls } };
 };
 async function vroutes(pts: LatLon[], alternates: number, c: RouteChoice, big: boolean): Promise<Route[]> {
-    const j = await call(`${vbase()}/route`, { method: 'POST', body: JSON.stringify({ locations: pts.map((p) => ({ lat: p.lat, lon: p.lon })), ...costing(c, big), units: 'kilometers', alternates: pts.length === 2 ? alternates : 0 }) });
+    const j = await call(`${vbase()}/route`, { method: 'POST', body: JSON.stringify({ locations: pts.map((p, i) => { const h = i ? null : going(p); return { lat: p.lat, lon: p.lon, ...(h === null ? {} : { heading: h, heading_tolerance: 60 }) }; }), ...costing(c, big), units: 'kilometers', alternates: pts.length === 2 ? alternates : 0 }) });
     return [j.trip, ...(j.alternates ?? []).map((a: any) => a.trip)].map((t: any) => {
       const points: LatLon[] = [], steps: RouteStep[] = [];
       t.legs.forEach((leg: any, li: number) => {

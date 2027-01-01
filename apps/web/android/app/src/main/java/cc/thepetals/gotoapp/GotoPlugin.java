@@ -10,14 +10,13 @@ import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
-import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.speech.tts.TextToSpeech;
 import android.util.Base64;
 import android.view.WindowManager;
 import androidx.annotation.NonNull;
@@ -38,7 +37,6 @@ import java.io.FileOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -53,7 +51,8 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
     /** Database work keeps its order; network work must not hold it up. */
     private final ExecutorService disk = Executors.newSingleThreadExecutor(), net = Executors.newCachedThreadPool();
     private LocationManager gps;
-    private TextToSpeech tts;
+    private Voice voice;
+    private Assist assist;
     private boolean wanted, listening;
     private String shared;
 
@@ -61,10 +60,13 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
 
     @Override public void load() {
         gps = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+        voice = new Voice(getContext(), p -> { JSObject o = new JSObject(); o.put("problem", p); notifyListeners("voice", o); });
+        assist = new Assist(getContext(), l -> { if (!TrackService.running) notifyListeners("location", new Fix(l).json()); });
+        getActivity().setVolumeControlStream(AudioManager.STREAM_MUSIC); // the volume keys set the loudness of the directions
         TrackService.listener = this; TrackService.visible(true);
         take(getActivity().getIntent());
     }
-    @Override protected void handleOnDestroy() { if (TrackService.listener == this) TrackService.listener = null; TrackService.visible(false); listen(false); if (tts != null) tts.shutdown(); disk.shutdown(); net.shutdown(); }
+    @Override protected void handleOnDestroy() { if (TrackService.listener == this) TrackService.listener = null; TrackService.guide(false); TrackService.visible(false); listen(false); voice.close(); disk.shutdown(); net.shutdown(); }
 
     // ---- storage ----
     @PluginMethod public void dbExec(PluginCall c) { on(disk, c, () -> { GotoDb.get(getContext()).run(c.getArray("statements")); c.resolve(); }); }
@@ -102,7 +104,7 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
     @PluginMethod public void stopLocation(PluginCall c) { wanted = false; getActivity().runOnUiThread(() -> { listen(false); c.resolve(); }); }
     private void listen(boolean on) {
         if (listening == on) return;
-        if (!on) { gps.removeUpdates(this); listening = false; return; }
+        if (!on) { gps.removeUpdates(this); assist.set(false, null); listening = false; return; }
         if (!has(Manifest.permission.ACCESS_COARSE_LOCATION)) return;
         try {
             boolean fine = has(Manifest.permission.ACCESS_FINE_LOCATION);
@@ -110,13 +112,14 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
             Location known = gps.getLastKnownLocation(quick);
             if (known != null && System.currentTimeMillis() - known.getTime() < 60000) onLocationChanged(known);
             gps.requestLocationUpdates(fine ? LocationManager.GPS_PROVIDER : quick, 1000, 0, this, Looper.getMainLooper());
+            if (fine) assist.set(true, Looper.getMainLooper());
             listening = true;
         } catch (SecurityException | IllegalArgumentException e) { android.util.Log.w("GoTo", "no location provider", e); }
     }
     @Override protected void handleOnResume() { TrackService.visible(true); if (wanted) listen(true); }
     /** In the background only the recording service, with its notification, may use GPS. */
     @Override protected void handleOnPause() { TrackService.visible(false); listen(false); }
-    @Override public void onLocationChanged(@NonNull Location l) { if (!TrackService.running) notifyListeners("location", new Fix(l).json()); }
+    @Override public void onLocationChanged(@NonNull Location l) { if (LocationManager.GPS_PROVIDER.equals(l.getProvider())) assist.satellite(); if (!TrackService.running) notifyListeners("location", new Fix(l).json()); }
     @Override public void onProviderEnabled(@NonNull String p) {}
     @Override public void onProviderDisabled(@NonNull String p) {}
     @SuppressWarnings("deprecation") @Override public void onStatusChanged(String p, int s, Bundle b) {}
@@ -139,7 +142,7 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
         Prefs.of(getContext()).edit().putBoolean("tracking", false).apply();
         if (!TrackService.running) { trackingStatus(c); return; }
         getContext().startService(new Intent(getContext(), TrackService.class).setAction(TrackService.STOP));
-        on(net, c, () -> { for (int i = 0; i < 60 && TrackService.running; i++) Thread.sleep(50); trackingStatus(c); });
+        on(net, c, () -> { for (int i = 0; i < 60 && TrackService.running && (!TrackService.guiding || Prefs.trackId(getContext()) != null); i++) Thread.sleep(50); trackingStatus(c); });
     }
     @PluginMethod public void trackingStatus(PluginCall c) {
         Context x = getContext(); JSObject o = new JSObject(); String id = Prefs.trackId(x); boolean on = Prefs.tracking(x);
@@ -170,20 +173,14 @@ public final class GotoPlugin extends Plugin implements LocationListener, TrackS
         JSObject o = new JSObject(); o.put("url", u.toString()); o.put("body", body); c.resolve(o);
     }); }
 
-    @PluginMethod public void speak(PluginCall c) {
-        String text = c.getString("text", "");
-        getActivity().runOnUiThread(() -> {
-            if (tts != null) { tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "goto"); return; }
-            tts = new TextToSpeech(getContext(), s -> {
-                if (s != TextToSpeech.SUCCESS || tts == null) return;
-                tts.setLanguage(Locale.ENGLISH);
-                tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "goto");
-            });
-        });
-        c.resolve();
+    @PluginMethod public void speak(PluginCall c) { voice.say(c.getString("text", "")); c.resolve(); }
+    @PluginMethod public void voiceSettings(PluginCall c) { try { getActivity().startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch (ActivityNotFoundException e) { getActivity().startActivity(new Intent(Settings.ACTION_SETTINGS)); } c.resolve(); }
+    /** Directions go on with another app in front or the screen off. For that Android wants the service, also when nothing is recorded. */
+    private void guide(boolean on) {
+        TrackService.guide(on); Context x = getContext();
+        if (on && !TrackService.running && TrackService.allowed(x)) try { ContextCompat.startForegroundService(x, new Intent(x, TrackService.class).setAction(TrackService.START)); } catch (RuntimeException e) { android.util.Log.w("GoTo", "directions only while on screen", e); }
     }
-    @PluginMethod public void keepAwake(PluginCall c) { boolean on = c.getBoolean("on", false); TrackService.guide(on); getActivity().runOnUiThread(() -> { if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); c.resolve(); }); }
+    @PluginMethod public void keepAwake(PluginCall c) { boolean on = c.getBoolean("on", false); if (on) voice.prepare(); guide(on); getActivity().runOnUiThread(() -> { if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); c.resolve(); }); }
     @PluginMethod public void openUrl(PluginCall c) {
         Uri u = Uri.parse(c.getString("url", "")); JSObject o = new JSObject(); boolean ok = false;
         if ("https".equals(u.getScheme()) || "geo".equals(u.getScheme())) try {

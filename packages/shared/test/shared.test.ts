@@ -129,6 +129,14 @@ describe('navigation', () => {
     expect(p.next?.text).toBe('Turn right'); expect(p.toNext).toBeCloseTo(300, -1); expect(p.offRoute).toBeLessThan(10);
   });
   it('notices leaving the route', () => { expect(S.routeProgress(route, { lat: 8 + 700 * M, lon: 75.99 }, 650).offRoute).toBeGreaterThan(500); });
+  it('speaks each direction once, in time, and names a turn that follows at once', () => {
+    let told: S.Told | null = null; const at = (m: number, v: number | null = 10) => { const g = S.spokenGuide(route, S.routeProgress(route, { lat: 8 + m * M, lon: 76 }, m), v, told); told = g.told; return g.text; };
+    expect(at(0)).toBe('Continue for 1 kilometre, then turn right'); expect(at(50)).toBeNull(); expect(at(300)).toBeNull();
+    expect(at(710)).toBe('In 290 metres, turn right'); expect(at(800)).toBeNull(); expect(at(960)).toBe('Turn right'); expect(at(975)).toBeNull();
+    const close = { ...route, steps: [route.steps[0], route.steps[1], { at: cum[2] + 90, type: 'turn', modifier: 'left', text: 'Turn left' }, route.steps[2]] };
+    expect(S.spokenGuide(close, S.routeProgress(close, { lat: 8 + 970 * M, lon: 76 }, 900), 10, null).text).toBe('Turn right, then turn left');
+    expect(S.routeProgress(route, { lat: 8 + 500 * M, lon: 76 }).bearing).toBeCloseTo(0, 0);
+  });
   it('lists places coming up, then the rest, and drops them once passed', () => {
     const at = (id: string, m: number, lon = 76.001) => ({ id, lat: 8 + m * M, lon }), ps = [at('far', 900), at('near', 300), at('side', 500, 76.09), at('gone', 9e6)];
     const on = S.placesAlong(route, ps), ids = (along: number, m: number) => S.nearbyPlaces(ps, on, along, { lat: 8 + m * M, lon: 76 }).map((x) => `${x.place.id}${x.ahead ? '' : '*'}`);
