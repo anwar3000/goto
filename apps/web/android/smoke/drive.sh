@@ -30,7 +30,9 @@ go() { adb shell am start -a android.intent.action.VIEW -d "'geo:8.51,76.91?q=8.
 
 echo "--- a drive with GoTo on screen"
 start; go; s=$(sign); echo "sign: $s"; check "the first turn shows at once" "$(has 'Turn right onto Temple Road' "$s")"
-north 1 20; a=$(sign); echo "sign: $a"; north 21 50; b=$(sign); echo "sign: $b"
+north 1 20; a=$(sign); echo "sign: $a"
+if grep -q 'Finding GPS' <<<"$a"; then echo "NO POSITION. What the phone says:"; log; adb shell "dumpsys location | grep -nE 'gps provider|fused provider|gotoapp|last location|last fix|enabled|service:' | head -60"; fi
+ north 21 50; b=$(sign); echo "sign: $b"
 check "the distance counts down" "$([ "$a" != "$b" ] && has 'Turn right' "$b")"
 north 51 62; sleep 2; adb shell screencap -p /sdcard/drive.png; adb pull /sdcard/drive.png /tmp/drive.png >/dev/null 2>&1; north 63 66
 for i in $(seq 1 12); do fix "$(awk "BEGIN{printf \"%.5f\", 76.9+$i*0.00015}")" 8.51; done

@@ -100,7 +100,7 @@ public final class TrackService extends Service implements LocationListener {
         thread = new HandlerThread("goto-recorder"); thread.start();
         work = new Handler(thread.getLooper());
         sensors = getSystemService(SensorManager.class); awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "goto:wake"); awake.setReferenceCounted(false); motion = sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
-        assist = new Assist(this, l -> { Listener on = listener; if (running && on != null) on.onFix(new Fix(l)); });
+        assist = new Assist(this, l -> { Listener on = listener; heard = SystemClock.elapsedRealtime(); if (running && on != null) on.onFix(new Fix(l)); });
         self = this;
         NotificationChannel c = new NotificationChannel(CHANNEL, "Journey recording", NotificationManager.IMPORTANCE_LOW);
         c.setDescription("Shown while GoTo records your journeys"); c.setShowBadge(false);
@@ -153,7 +153,7 @@ public final class TrackService extends Service implements LocationListener {
         awakeUntil = SystemClock.elapsedRealtime() + (Prefs.saving(this) ? 60000L : 180000L);
         assist.set(shown || guiding, thread.getLooper());
         listen(rate());
-        settle();
+        settle(); watch();
     }
     /** Nothing going on and nobody looking: GPS off until the motion sensor, or a rough position elsewhere, says otherwise. */
     private void settle() {
@@ -169,6 +169,18 @@ public final class TrackService extends Service implements LocationListener {
         catch (SecurityException | IllegalArgumentException e) { Log.w(TAG, "no rough position", e); }
     }
     private final Runnable check = this::settle;
+    /** While someone is looking or being guided, silence from the receiver is not accepted: the request is made again, without stopping the search. */
+    private long heard;
+    private void watch() { work.removeCallbacks(heart); if (running && (shown || guiding)) { heard = SystemClock.elapsedRealtime(); work.postDelayed(heart, 5000); } }
+    private final Runnable heart = this::beat;
+    private void beat() {
+        if (!running || !(shown || guiding)) return;
+        if (SystemClock.elapsedRealtime() - heard > 12000) {
+            Log.i(TAG, "position: quiet, asking again"); heard = SystemClock.elapsedRealtime();
+            interval = -1; listen(rate()); assist.set(false, null); assist.set(true, thread.getLooper());
+        }
+        work.postDelayed(heart, 5000);
+    }
 
     /** With GPS asleep nothing reports that a journey has ended, so the time since the last movement decides. */
     private void expire() {
@@ -184,8 +196,7 @@ public final class TrackService extends Service implements LocationListener {
     /** Full rate on the move; slower when parked; slowest while waiting for the next journey. */
     private void listen(long ms) {
         if (ms == interval || !allowed(this)) return;
-        interval = ms;
-        gps.removeUpdates(this);
+        interval = ms; // a second request from the same listener takes the place of the first
         try { gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, ms, 0, this, thread.getLooper()); }
         catch (SecurityException | IllegalArgumentException e) { Log.w(TAG, "GPS not available", e); interval = -1; }
     }
@@ -193,7 +204,7 @@ public final class TrackService extends Service implements LocationListener {
     @Override public void onLocationChanged(@NonNull Location l) {
         Fix f = new Fix(l);
         Listener on = listener;
-        assist.satellite();
+        assist.satellite(); heard = SystemClock.elapsedRealtime();
         if (on != null) on.onFix(f);
         if (!Prefs.tracking(this)) { last = f; return; } // directions only: nothing is stored
         boolean waiting = !seg.isActive();
@@ -256,7 +267,7 @@ public final class TrackService extends Service implements LocationListener {
     }
     private void finish() {
         assist.set(false, null);
-        work.removeCallbacks(check); if (asleep) { asleep = false; sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); }
+        work.removeCallbacks(check); work.removeCallbacks(heart); if (asleep) { asleep = false; sensors.cancelTriggerSensor(moved, motion); gps.removeUpdates(rough); }
         gps.removeUpdates(this); interval = -1;
         try { if (trackId != null) close(); } catch (JSONException e) { Log.w(TAG, "journey will be finished when the app opens", e); }
         running = false;
