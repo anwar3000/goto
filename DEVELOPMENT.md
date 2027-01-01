@@ -1,6 +1,6 @@
 # Development status
 
-Version 0.4.3. "Tested" says what actually ran. Nothing here is a placeholder.
+Version 0.4.4. "Tested" says what actually ran. Nothing here is a placeholder.
 
 ## Done
 

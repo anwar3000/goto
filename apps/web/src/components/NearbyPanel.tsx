@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Navigation, Plus, Search as SearchIcon, X } from 'lucide-react';
-import { formatDistance, haversine, nearbyPlaces, placesAlong, type LatLon, type Nearby, type Poi } from '@goto/shared';
+import { ArrowUp, Navigation, Play, Plus, Search as SearchIcon, X } from 'lucide-react';
+import { formatDistance, haversine, nearbyPlaces, placesAlong, stepsAhead, type LatLon, type Nearby, type Poi } from '@goto/shared';
 import { useData, useSettings } from '../store/data.ts';
 import { report, ui, useUi } from '../store/ui.ts';
-import { changeDrive, useNav, viasAhead } from '../store/nav.ts';
+import { changeDrive, previewDrive, useNav, viasAhead } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { isVisible, lookOf, matches } from '../lib/pois.ts';
 import { useMapSearch } from '../lib/usesearch.ts';
 import { googleNearby, googleOn } from '../lib/google.ts';
 import { KINDS, discover } from '../lib/places.ts';
 import { Badge, ICONS } from './Icons.tsx';
+import { Arrow } from './Arrow.tsx';
 import { WebPhotos } from './WebPhotos.tsx';
 
 interface Item extends LatLon { id: string; name: string; icon: string; color: string; poiId?: string; commons?: string; address?: string; googleId?: string; as?: string }
@@ -33,7 +34,9 @@ function useNearby() {
     const k = KINDS.find((x) => x.id === kind)!, at = { lat: fix.lat, lon: fix.lon }, dy = REACH / 111195, dx = dy / Math.cos(at.lat * Math.PI / 180), changed = asked.current?.kind !== kind;
     asked.current = { kind, at }; if (changed) { ui({ found: [] }); setState(`Looking for ${k.label.toLowerCase()}`); }
     const free = () => discover(k, [at.lon - dx, at.lat - dy, at.lon + dx, at.lat + dy], at);
-    (googleOn() ? googleNearby(k, at, REACH).catch(free) : free()).then((f) => { if (asked.current?.at === at && useNav.getState().route) { ui({ found: f }); setState(''); } })
+    // Google's places may be shown on Google's map only.
+    const { mapStyle, driveMap } = useUi.getState().prefs;
+    (googleOn() && driveMap === 'same' && mapStyle.startsWith('google') ? googleNearby(k, at, REACH).catch(free) : free()).then((f) => { if (asked.current?.at === at && useNav.getState().route) { ui({ found: f }); setState(''); } })
       .catch((e) => { if (asked.current?.kind === kind) setState(changed ? (e as Error).message : ''); });
     // Asked again after every few kilometres, not on every reading.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -78,6 +81,20 @@ function StopsAhead({ strip }: { strip?: boolean }) {
   return <section aria-label="Stops" className="border-b border-line px-3 pt-2 pb-2"><h3 className="mb-1 text-sm">Your stops</h3><ol>{all.map((s, i) => <li key={s.n} className={`flex min-h-10 items-center gap-2 ${i ? 'text-muted' : 'text-lg font-bold'}`}><span className="num flex size-6 shrink-0 items-center justify-center rounded-full bg-ink pt-0.5 text-xs font-bold text-panel">{s.n}</span><span className="min-w-0 flex-1 truncate">{s.name}</span><span className="num shrink-0">{formatDistance(s.d, units)}</span></li>)}</ol></section>;
 }
 
+/** The next turns with their distances, and the whole list when asked. */
+function TurnsAhead() {
+  const route = useNav((s) => s.route), along = useNav((s) => s.progress?.along ?? 0), arrived = useNav((s) => s.arrived), demo = useNav((s) => !!s.demo), { units } = useSettings(), [all, setAll] = useState(false);
+  if (!route || arrived) return null;
+  const list = stepsAhead(route, along);
+  return (
+    <section aria-label="Next turns" className="border-b border-line px-3 pt-2 pb-2">
+      <div className="flex items-center"><h3 className="flex-1 text-sm">Next turns</h3>{!demo && <button className="-my-1 flex min-h-11 items-center gap-1.5 px-1 text-sm font-bold text-go" onClick={previewDrive}><Play size={15} className="fill-current" />Preview</button>}</div>
+      <ol>{list.slice(0, all ? 200 : 3).map((s, i) => <li key={s.at} className={`flex min-h-11 items-center gap-2.5 py-1 ${i ? '' : 'text-base font-bold'}`}><Arrow s={s} size={22} /><span className="line-clamp-2 min-w-0 flex-1 leading-tight">{s.text}</span><span className="num shrink-0">{formatDistance(s.at - along, units)}</span></li>)}</ol>
+      {list.length > 3 && <button className="min-h-10 text-sm font-semibold text-muted underline" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length} turns`}</button>}
+    </section>
+  );
+}
+
 export function NearbyPanel() {
   const { kind, setKind, q, setQ, searching, state, list } = useNearby(), sel = useUi((s) => s.navSel), { units } = useSettings(), to = useNav((s) => s.to);
   useEffect(() => { if (sel) document.getElementById(`near-${sel}`)?.scrollIntoView({ block: 'nearest' }); }, [sel]);
@@ -96,7 +113,7 @@ export function NearbyPanel() {
   };
   const ahead = list.filter((n) => n.ahead), around = list.filter((n) => !n.ahead);
   return (
-    <><StopsAhead /><section aria-label="Nearby places" className="pb-4">
+    <><TurnsAhead /><StopsAhead /><section aria-label="Nearby places" className="pb-4">
       <div className="sticky top-0 z-10 border-b border-line bg-panel px-3 pt-1 pb-2"><p className="truncate text-xs text-muted">Going to {to?.name}</p><SearchField q={q} set={setQ} />{!searching && <KindSelect kind={kind} set={setKind} className="field mt-1.5 !px-2 font-bold" />}</div>
       {state && <p className="px-3 py-3 text-sm text-muted">{state}</p>}
       {ahead.length > 0 && <><h3 className="flex items-center gap-1.5 px-3 pt-3 pb-1 text-sm"><ArrowUp size={15} strokeWidth={3} />Coming up</h3><ul>{ahead.map(Row)}</ul></>}

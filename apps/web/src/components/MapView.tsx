@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { AttributionControl, Map as GlMap, Marker, ScaleControl, setWorkerUrl, type GeoJSONSource, type StyleSpecification } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { bboxOf, formatCoords, sampleTrack, type LatLon } from '@goto/shared';
+import { bboxOf, bearing, formatCoords, routePiece, sampleTrack, type LatLon } from '@goto/shared';
 import { useData, settings } from '../store/data.ts';
 import { report, toast, ui, useUi, type Found } from '../store/ui.ts';
 import { usePower } from '../lib/power.ts';
@@ -38,13 +38,23 @@ function pinImage(icon: string, color: string, big: boolean): ImageData {
   return x.getImageData(0, 0, s, s);
 }
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** Thin from afar, broad close up. */
+const wide = (far: any, near: any): any => ['interpolate', ['linear'], ['zoom'], 14, far, 18, near];
+function arrowHead(): ImageData {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d')!;
+  x.beginPath(); x.moveTo(32, 6); x.lineTo(56, 46); x.lineTo(8, 46); x.closePath(); x.lineJoin = 'round'; x.strokeStyle = '#2A0A52'; x.lineWidth = 8; x.stroke(); x.fillStyle = '#fff'; x.fill();
+  return x.getImageData(0, 0, 64, 64);
+}
 const fc = (features: any[]): any => ({ type: 'FeatureCollection', features });
 const pt = (p: LatLon, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lon, p.lat] }, properties });
 const line = (ps: LatLon[], properties: object = {}) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: ps.map((p) => [p.lon, p.lat]) }, properties });
 
 export function MapView({ dark }: { dark: boolean }) {
   const el = useRef<HTMLDivElement>(null), ref = useRef<GlMap | null>(null);
-  const styleId = useUi((s) => s.prefs.mapStyle), traffic = useUi((s) => s.prefs.traffic), online = useUi((s) => s.online);
+  // Maps made of pictures turn their street names upside down with the road, so directions use the map that keeps them upright.
+  const driving = useNav((s) => !!s.route), driveMap = useUi((s) => s.prefs.driveMap), clear = driving && driveMap === 'clear';
+  const chosen = useUi((s) => s.prefs.mapStyle), styleId = clear ? 'auto' : chosen, shown = useRef(styleId); shown.current = styleId;
+  const traffic = useUi((s) => s.prefs.traffic), online = useUi((s) => s.online);
   const googleKey = useData((s) => s.settings.settings?.keys?.google);
 
   /** Only GoTo's own street map has a dark version; satellite is dark whatever the theme. */
@@ -67,7 +77,7 @@ export function MapView({ dark }: { dark: boolean }) {
     const image = (icon: string, color: string, big: boolean) => { const id = `${big ? 'P' : 'p'}:${icon}:${color}`; if (!map.hasImage(id)) map.addImage(id, pinImage(icon, color, big), { pixelRatio: 2 }); return id; };
 
     function drawPois() {
-      const { poi, category } = useData.getState(), { poiId, found: all, foundSel, prefs } = useUi.getState(), found = all.filter((x) => !x.googleId || (prefs.mapStyle.startsWith('google') && settings().keys?.google)), sel = poiId ? poi[poiId] : undefined;
+      const { poi, category } = useData.getState(), { poiId, found: all, foundSel } = useUi.getState(), found = all.filter((x) => !x.googleId || (shown.current.startsWith('google') && settings().keys?.google)), sel = poiId ? poi[poiId] : undefined;
       src('pois')?.setData(fc(Object.values(poi).filter((p) => p.id !== poiId && isVisible(p, category)).map((p) => { const l = lookOf(p, category); return pt(p, { id: p.id, name: p.shortName || p.name, color: l.color, img: image(l.icon, l.color, false), fav: p.favorite ? 0 : 1 }); })));
       const look = sel && lookOf(sel, category), f = found.find((x) => x.id === foundSel);
       src('sel')?.setData(fc([...(sel ? [pt(sel, { name: sel.name, img: image(look!.icon, look!.color, true) })] : []), ...(f ? [pt(f, { name: f.name, img: image(f.kind && ICONS[f.kind] ? f.kind : 'pin', '#1D5FA8', true) })] : [])]));
@@ -81,19 +91,31 @@ export function MapView({ dark }: { dark: boolean }) {
       src('tracks')?.setData(fc(tracks.filter((t) => t.points.length > 1).map((t) => line(t.points, { color: t.color, id: t.id }))));
       src('stops')?.setData(fc(stops.map((s, i) => pt(s, { id: s.id, n: String(i + 1) }))));
     }
+    /** A white arrow on the road itself, through the next turn. */
+    let turnAt = NaN;
+    function drawTurn(force = false) {
+      const { route, progress, arrived } = useNav.getState(), n = route && !arrived && !useUi.getState().routes ? progress?.next : null, at = n && !['arrive', 'waypoint'].includes(n.type) ? n.at : NaN;
+      if (!force && Object.is(at, turnAt)) return; turnAt = at;
+      const ps = route && !Number.isNaN(at) ? routePiece(route, at - 35, at + 32) : [], end = ps.length > 1 ? ps.slice(-2) : null;
+      src('turn')?.setData(fc(end ? [line(ps), pt(end[1], { dir: bearing(end[0], end[1]) })] : []));
+    }
     function drawLive() { const p = useRec.getState().points; src('live')?.setData(fc(p.length > 1 ? [line(p)] : [])); }
 
     function decorate() {
       if (map.getSource('pois')) return;
-      for (const id of ['tracks', 'live', 'route', 'route-ends', 'stops', 'found', 'sel']) map.addSource(id, { type: 'geojson', data: fc([]) });
+      for (const id of ['tracks', 'live', 'route', 'turn', 'route-ends', 'stops', 'found', 'sel']) map.addSource(id, { type: 'geojson', data: fc([]) });
       map.addSource('pois', { type: 'geojson', data: fc([]), cluster: true, clusterRadius: 38, clusterMaxZoom: 13 });
       const text = !!map.getStyle().glyphs, font = { 'text-font': ['Noto Sans Bold'] }, round = { 'line-cap': 'round', 'line-join': 'round' } as const;
       const halo = { 'text-color': night.current ? '#fff' : '#14211C', 'text-halo-color': night.current ? '#0F1613' : '#fff', 'text-halo-width': 1.6 };
       map.addLayer({ id: 'tracks-case', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': '#fff', 'line-width': 7, 'line-opacity': 0.8 } });
       map.addLayer({ id: 'tracks', type: 'line', source: 'tracks', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
       map.addLayer({ id: 'live', type: 'line', source: 'live', layout: round, paint: { 'line-color': '#C2261C', 'line-width': 4 } });
-      map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': 12 } });
-      map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['case', ['==', ['get', 'main'], 1], '#8B2CF5', '#8A9A91'], 'line-width': ['case', ['==', ['get', 'main'], 1], 8, 6] } });
+      map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#fff', 'line-width': wide(12, 22) } });
+      map.addLayer({ id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['case', ['==', ['get', 'main'], 1], '#8B2CF5', '#8A9A91'], 'line-width': wide(['case', ['==', ['get', 'main'], 1], 8, 6], ['case', ['==', ['get', 'main'], 1], 16, 11]) } });
+      if (!map.hasImage('turn-head')) map.addImage('turn-head', arrowHead(), { pixelRatio: 2 });
+      map.addLayer({ id: 'turn-case', type: 'line', source: 'turn', minzoom: 15, layout: round, paint: { 'line-color': '#2A0A52', 'line-width': wide(9, 13) } });
+      map.addLayer({ id: 'turn', type: 'line', source: 'turn', minzoom: 15, layout: round, paint: { 'line-color': '#fff', 'line-width': wide(5, 8) } });
+      map.addLayer({ id: 'turn-head', type: 'symbol', source: 'turn', minzoom: 15, filter: ['==', ['geometry-type'], 'Point'], layout: { 'icon-image': 'turn-head', 'icon-rotate': ['get', 'dir'], 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true } });
       map.addLayer({ id: 'route-ends', type: 'circle', source: 'route-ends', paint: { 'circle-radius': 9, 'circle-color': ['case', ['==', ['get', 'last'], 1], '#6A14D1', '#fff'], 'circle-stroke-color': ['case', ['==', ['get', 'last'], 1], '#fff', '#6A14D1'], 'circle-stroke-width': 3 } });
       map.addLayer({ id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-radius': 9, 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
       map.addLayer({ id: 'clusters', type: 'circle', source: 'pois', filter: ['has', 'point_count'], paint: { 'circle-color': '#14211C', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5, 'circle-radius': ['step', ['get', 'point_count'], 16, 10, 20, 50, 25] } });
@@ -105,7 +127,7 @@ export function MapView({ dark }: { dark: boolean }) {
         map.addLayer({ id: 'stop-n', type: 'symbol', source: 'stops', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#fff' } });
         map.addLayer({ id: 'via-n', type: 'symbol', source: 'route-ends', layout: { ...font, 'text-field': ['get', 'n'], 'text-size': 11, 'text-allow-overlap': true } as any, paint: { 'text-color': '#6A14D1' } });
       }
-      drawPois(); drawLines(); drawLive();
+      drawPois(); drawLines(); drawLive(); drawTurn(true);
     }
     const iconsReady = loadIcons().catch(() => {});
     map.on('style.load', () => void iconsReady.then(() => { if (ref.current === map) decorate(); }));
@@ -117,18 +139,20 @@ export function MapView({ dark }: { dark: boolean }) {
     carEl.innerHTML = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#fff"/><path d="M17 5l9 21-9-5-9 5z" fill="#C2261C"/></svg>';
     const car = new Marker({ element: carEl, rotationAlignment: 'map', pitchAlignment: 'viewport' });
     let placed = false, first = true;
+    /** Close at walking pace and before a turn, further out at speed, so that there is always enough road to see. */
+    const driveZoom = (v: number, toTurn: number) => Math.max(toTurn < 200 ? 17.4 : 0, 17.8 - 2 * Math.min(1, Math.max(0, (v - 5) / 22)));
     const drawMe = () => {
-      const { fix, status } = useLoc.getState();
+      const { fix: gps, status } = useLoc.getState(), nav = useNav.getState(), fix = nav.demo ?? gps;
       if (!fix) return;
-      const nav = useNav.getState(), p = nav.progress && nav.progress.offRoute < 30 ? nav.progress.snapped : fix;
+      const p = nav.progress && nav.progress.offRoute < 30 ? nav.progress.snapped : fix;
       me.setLngLat([p.lon, p.lat]); if (!placed) { me.addTo(map); placed = true; }
       const real = fix.heading !== null && (fix.speed ?? 0) > 1, road = p !== fix ? nav.progress!.bearing : null;
       // The road's own direction is steadier than the receiver's, unless the car clearly goes the other way.
       const turn = road !== null && !(real && Math.abs(((fix.heading! - road + 540) % 360) - 180) > 60) ? road : real ? fix.heading! : null, moving = turn !== null;
       meEl.style.setProperty('--arrow', moving ? 'block' : 'none'); if (moving) me.setRotation(turn!);
-      meEl.dataset.stale = status === 'searching' ? '1' : '0';
+      meEl.dataset.stale = status === 'searching' && !nav.demo ? '1' : '0'; meEl.dataset.drive = nav.route && moving ? '1' : '0';
       if (!useUi.getState().follow || useUi.getState().pick) return;
-      if (nav.route) map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16), bearing: turn ?? map.getBearing(), pitch: 45, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 60, left: 0, right: 0 }, duration: 900, easing: (t) => t });
+      if (nav.route) map.easeTo({ center: [p.lon, p.lat], zoom: driveZoom(fix.speed ?? 0, nav.progress?.toNext ?? Infinity), bearing: turn ?? map.getBearing(), pitch: 50, padding: { top: map.getContainer().clientHeight * 0.45, bottom: 60, left: 0, right: 0 }, duration: 900, easing: (t) => t });
       else if (first) { first = false; map.jumpTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 14), padding: mapApi.pad() }); }
       else if (!map.isMoving()) map.easeTo({ center: [p.lon, p.lat], padding: mapApi.pad(), duration: 600 });
     };
@@ -144,12 +168,12 @@ export function MapView({ dark }: { dark: boolean }) {
       useData.subscribe((s, o) => { if (s.poi !== o.poi || s.category !== o.category) drawPois(); }),
       useUi.subscribe((s, o) => {
         if (s.poiId !== o.poiId || s.found !== o.found || s.foundSel !== o.foundSel) drawPois();
-        if (s.altsOpen !== o.altsOpen || s.routes !== o.routes || s.tracks !== o.tracks || s.stops !== o.stops) drawLines();
+        if (s.altsOpen !== o.altsOpen || s.routes !== o.routes || s.tracks !== o.tracks || s.stops !== o.stops)  { drawLines(); drawTurn(); }
         if (s.replay !== o.replay || s.tracks !== o.tracks) drawCar();
         if (s.follow && !o.follow && useNav.getState().route) drawMe();
       }),
-      useNav.subscribe((s, o) => { if (s.alts.length !== o.alts.length || s.alts.some((x, i) => x.route !== o.alts[i].route)) drawLines(); if (s.route !== o.route) { drawLines(); if (s.route) drawMe(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
-      useRec.subscribe(drawLive), useLoc.subscribe(drawMe),
+      useNav.subscribe((s, o) => { drawTurn(s.route !== o.route); if (s.demo && s.progress !== o.progress) drawMe(); if (s.alts.length !== o.alts.length || s.alts.some((x, i) => x.route !== o.alts[i].route)) drawLines(); if (s.route !== o.route) { drawLines(); if (s.route) drawMe(); if (!s.route) map.easeTo({ pitch: 0, bearing: 0 }); } }),
+      useRec.subscribe(drawLive), useLoc.subscribe(() => { if (!useNav.getState().demo) drawMe(); }),
     ];
     drawMe(); // the first position may have arrived before the map did
 
@@ -157,6 +181,8 @@ export function MapView({ dark }: { dark: boolean }) {
     let back: ReturnType<typeof setTimeout> | undefined;
     const comeBack = () => { clearTimeout(back); back = setTimeout(() => { const u = useUi.getState(); if (ref.current !== map || !useNav.getState().route || u.follow) return; if (u.routes || u.poiId || u.foundSel || u.navSel || u.pick || u.altsOpen || u.navSearch || u.replay) comeBack(); else ui({ follow: true }); }, 12000); };
     for (const ev of ['dragstart', 'wheel'] as const) map.on(ev, () => { if (useUi.getState().follow) ui({ follow: false }); comeBack(); });
+    // Two fingers, too. The map's own movements have no such event behind them.
+    for (const ev of ['zoomstart', 'rotatestart', 'pitchstart'] as const) map.on(ev, (e) => { if (!(e as { originalEvent?: Event }).originalEvent || !useNav.getState().route) return; if (useUi.getState().follow) ui({ follow: false }); comeBack(); });
     map.on('moveend', () => { const c = map.getCenter(); try { localStorage.setItem('goto.view', JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch { /* not remembered */ } });
     const hit = (p: { x: number; y: number }, layers: string[]) => { const l = layers.filter((x) => map.getLayer(x)); return l.length ? map.queryRenderedFeatures([[p.x - 8, p.y - 8], [p.x + 8, p.y + 8]], { layers: l }) : []; };
     // Press and hold drops a pin. The tap that ends the hold must not count as a tap.

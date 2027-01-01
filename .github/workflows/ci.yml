@@ -136,3 +136,6 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 35
         with: { api-level: 35, arch: x86_64, target: google_apis, profile: pixel_7, working-directory: apps/web/android, script: ./smoke/drive.sh && ./smoke/recorder.sh }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: drive-screen, path: /tmp/drive.png, if-no-files-found: ignore, retention-days: 5 }

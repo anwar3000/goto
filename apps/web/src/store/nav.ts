@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { distinctRoutes, formatDistance, haversine, joinAt, joinRoutes, retraceRoute, routeFrom, routeProgress, spokenGuide, viaMarks, type LatLon, type NavHistory, type Progress, type Route, type Told, type TrackPoint } from '@goto/shared';
+import { bearing, distinctRoutes, formatDistance, haversine, joinAt, joinRoutes, retraceRoute, routeFrom, routePiece, routeProgress, spokenGuide, viaMarks, type LatLon, type NavHistory, type Progress, type Route, type Told, type TrackPoint } from '@goto/shared';
 import { isNative, native } from '../lib/native.ts';
 import { onFix, useLoc } from '../lib/location.ts';
 import { getRoutes, planRoutes, withRoads } from '../lib/routing.ts';
@@ -11,8 +11,8 @@ import { toast, ui, useUi } from './ui.ts';
 type Dest = LatLon & { name: string; poiId?: string; as?: string };
 /** Another way to the same place that can still be taken from here, with what is left of it. */
 export interface Alt { route: Route; ms: number; m: number }
-interface NavState { alts: Alt[]; route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string }
-export const useNav = create<NavState>(() => ({ alts: [], route: null, to: null, via: [], progress: null, rerouting: false, arrived: false, historyId: '' }));
+interface NavState { alts: Alt[]; route: Route | null; to: Dest | null; via: (LatLon & { name: string })[]; progress: Progress | null; rerouting: boolean; arrived: boolean; historyId: string; /** where the preview is, while one plays: not where the phone is */ demo: TrackPoint | null }
+export const useNav = create<NavState>(() => ({ alts: [], route: null, to: null, via: [], progress: null, rerouting: false, arrived: false, historyId: '', demo: null }));
 
 /** The stops still to come, by how far along the route they lie. */
 export const viasAhead = (route: Route, via: NavState['via'], along: number) => { const at = viaMarks(route, via); return via.flatMap((v, i) => (at[i] > along + 30 ? [{ ...v, at: at[i], n: i + 1 }] : [])); };
@@ -97,7 +97,7 @@ export async function driveNow(to: Dest, record: boolean): Promise<void> {
 }
 /** Changes to one of the ways on offer. The one left stays on offer while it can still be reached. */
 export function switchTo(alt: Alt): void {
-  const old = useNav.getState(); if (!old.route || !old.alts.includes(alt)) return;
+  const old = useNav.getState(); if (!old.route || old.demo || !old.alts.includes(alt)) return;
   afresh('Route changed.');
   const back = altOf(old.route);
   useNav.setState({ route: alt.route, progress: null, alts: [back, ...old.alts.filter((a) => a !== alt)] });
@@ -181,7 +181,7 @@ function step(p: TrackPoint) {
   if ((!route.back && !stopsLeft && haversine(p, to) < 40) || (pr.remaining < 25 && pr.offRoute < 40)) {
     say(`You have arrived at ${to.name}`);
     useNav.setState({ arrived: true });
-    void patch('nav', useNav.getState().historyId, { endedAt: Date.now(), arrived: true });
+    if (!useNav.getState().demo) void patch('nav', useNav.getState().historyId, { endedAt: Date.now(), arrived: true });
     return;
   }
   // Going back along the route is leaving it too, although the road is the right one.
@@ -194,9 +194,38 @@ function step(p: TrackPoint) {
   if (text) say(text);
 }
 
+// ---- trying a route out while standing still ----
+let playing: ReturnType<typeof setInterval> | undefined, undo: (() => void) | null = null;
+/** Drives the route on the screen only, turn after turn, leaving out the long stretches between. Nothing is recorded. */
+export function previewDrive(): void {
+  const plan = useUi.getState().routes, real = useNav.getState(); if (real.demo) return;
+  const route = plan ? plan.routes[plan.sel] : real.route, to = plan?.to ?? real.to, via = plan?.via ?? real.via; if (!route || !to) return;
+  const V = 13, driving = !!real.route; let along = plan ? 0 : real.progress?.along ?? 0, rested = 0;
+  const here = (): TrackPoint => { const [p, q] = routePiece(route, Math.min(along, route.cum[route.cum.length - 1] - 1), along + 5); return { ...p, t: Date.now(), speed: V, heading: q ? bearing(p, q) : null, acc: 5, alt: null }; };
+  const show = () => { const demo = here(); useNav.setState({ demo }); step(demo); };
+  undo = () => {
+    useNav.setState(driving ? { ...real, demo: null } : { route: null, alts: [], to: null, via: [], progress: null, arrived: false, historyId: '', demo: null });
+    ui(plan ? { routes: plan, snap: 1, follow: false } : { follow: true });
+    if (driving) { afresh(); off = onFix(step); const f = useLoc.getState().fix; if (f) step(f); } else void awake(false);
+  };
+  off?.(); off = null; afresh('This is a preview.'); warned = false; void awake(true);
+  useNav.setState({ route, to, via, alts: [], progress: null, arrived: false, rerouting: false, historyId: '', demo: here() });
+  ui({ routes: null, found: [], foundSel: null, navSel: null, altsOpen: false, snap: 0, section: 'map', follow: true });
+  show();
+  playing = setInterval(() => {
+    const { arrived, progress } = useNav.getState(); rested++;
+    if (arrived) { clearInterval(playing); playing = setTimeout(endPreview, 4000); return; }
+    along += V;
+    if (progress && progress.toNext > 450 && rested > 6) { along = progress.along + progress.toNext - 330; rested = 0; useNav.setState({ progress: { ...progress, along } }); furthest = along; } else if (progress && progress.toNext < 60) rested = 0;
+    show();
+  }, 1000);
+}
+export function endPreview(): void { clearInterval(playing); clearTimeout(playing); const f = undo; undo = null; f?.(); }
+
 /** Heads for another place, or calls there on the way, without stopping. The old plan stays until the new road is known. */
 export async function changeDrive(place: Dest, onTheWay: boolean): Promise<void> {
   const old = useNav.getState(), p = useLoc.getState().fix;
+  if (old.demo) { toast('End the preview first.', 'info'); return; }
   if (!old.route || !old.to || !p || old.rerouting) return;
   useNav.setState({ rerouting: true });
   try {
@@ -240,6 +269,7 @@ async function reroute(p: TrackPoint, to: Dest) {
 
 /** No question asked, since the driver may be moving; a mistaken tap is undone from the message. */
 export function stopNavigation() {
+  if (useNav.getState().demo) return endPreview();
   const arrived = useNav.getState().arrived;
   stopDrive(arrived);
   toast(`Navigation stopped.${useRec.getState().trackId ? ' Your journey is still being recorded.' : ''}`, 'info', arrived ? undefined : { label: 'Resume', run: resumeDrive });

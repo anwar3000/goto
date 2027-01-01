@@ -9,8 +9,8 @@ export type MapStyleId = 'auto' | 'osm' | 'satellite' | 'terrain' | 'google' | '
 export interface Found extends LatLon { id: string; name: string; address?: string; city?: string; region?: string; country?: string; kind?: string; website?: string; phone?: string; commons?: string; /** from Google: shown on its map only, never stored */ googleId?: string; label?: string; badge?: string; bbox?: [number, number, number, number] }
 export interface ShownTrack { id: string; color: string; points: TrackPoint[] }
 
-interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; welcomed: boolean; saver: 'off' | 'low' | 'on'; useSmallStep: boolean }
-const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, autoRecord: isNative, autoTold: false, welcomed: false, saver: 'off', useSmallStep: false };
+interface Prefs { theme: 'system' | 'light' | 'dark'; mapStyle: MapStyleId; traffic: boolean; panel: number; panelHidden: boolean; sort: SortMode; ref: RefPoint; expanded: string[]; recordOnDrive: boolean; autoRecord: boolean; autoTold: boolean; welcomed: boolean; saver: 'off' | 'low' | 'on'; useSmallStep: boolean; /** during directions: the clear street map, or whatever map is chosen */ driveMap: 'clear' | 'same' }
+const PREFS: Prefs = { theme: 'system', mapStyle: 'auto', traffic: false, panel: 30, panelHidden: false, sort: 'nearest', ref: 'gps', expanded: [], recordOnDrive: true, autoRecord: isNative, autoTold: false, welcomed: false, saver: 'off', useSmallStep: false, driveMap: 'clear' };
 const load = (): Prefs => { try { return { ...PREFS, ...JSON.parse(localStorage.getItem('goto.prefs') ?? '{}') }; } catch { return PREFS; } };
 
 interface UiState {

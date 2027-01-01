@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowUp, CornerUpLeft, CornerUpRight, ExternalLink, Flag, MoveUpLeft, MoveUpRight, Navigation, OctagonX, RefreshCw, Search, Split, Undo2, Volume2, VolumeX, X } from 'lucide-react';
-import { NO_CHOICE, appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, viaRoads, wazeLink, type Route, type RouteChoice, type RouteStep } from '@goto/shared';
+import { ExternalLink, Flag, Navigation, OctagonX, Play, Search, Split, Volume2, VolumeX, X } from 'lucide-react';
+import { NO_CHOICE, appleNavLink, formatDistance, formatDuration, geoUri, googleNavLink, viaRoads, wazeLink, stepsAhead, type Route, type RouteChoice } from '@goto/shared';
 import { saveSettings, useSettings, useData } from '../store/data.ts';
 import { report, setPrefs, ui, useUi, toast } from '../store/ui.ts';
-import { driveNow, otherRoutes, planDrive, replan, showAlts, switchTo, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
+import { driveNow, otherRoutes, planDrive, previewDrive, replan, showAlts, switchTo, startDrive, stopNavigation, takeRoute, useNav } from '../store/nav.ts';
 import { useLoc } from '../lib/location.ts';
 import { useRec } from '../lib/recorder.ts';
 import { isNative, native } from '../lib/native.ts';
@@ -12,25 +12,19 @@ import { routeBounds } from '../lib/routing.ts';
 import { mapApi } from '../lib/mapapi.ts';
 import { clock, speedText, speedUnit } from '../lib/format.ts';
 import type { Layout } from '../lib/layout.ts';
+import { Arrow } from './Arrow.tsx';
 import { Modal, Switch } from './Dialogs.tsx';
 
-function Arrow({ s, size }: { s: RouteStep | null; size: number }) {
-  const p = { size, strokeWidth: 3, 'aria-hidden': true }, m = s?.modifier ?? '';
-  if (!s || s.type === 'arrive' || s.type === 'waypoint') return <Flag {...p} />;
-  if (s.type.includes('roundabout') || s.type === 'rotary') return <RefreshCw {...p} />;
-  if (m === 'uturn') return <Undo2 {...p} />;
-  if (m.includes('slight') || ['fork', 'merge', 'on ramp', 'off ramp'].includes(s.type)) return m.includes('left') ? <MoveUpLeft {...p} /> : m.includes('right') ? <MoveUpRight {...p} /> : <ArrowUp {...p} />;
-  return m.includes('left') ? <CornerUpLeft {...p} /> : m.includes('right') ? <CornerUpRight {...p} /> : <ArrowUp {...p} />;
-}
 const GPS = { off: 'GPS off', searching: 'Finding GPS', good: 'GPS good', poor: 'GPS weak', denied: 'GPS not allowed', unavailable: 'No GPS here' };
 const Dot = ({ s }: { s: keyof typeof GPS }) => <span className="size-2.5 shrink-0 rounded-full" style={{ background: s === 'good' ? '#5EE39B' : s === 'poor' || s === 'searching' ? '#FFC94D' : '#FF8A7E' }} aria-hidden />;
 
 /** The overhead sign: next manoeuvre large, then the four numbers a driver glances at. */
 export function DriveBar() {
-  const { route, to, progress, arrived, rerouting } = useNav(), { speed, status, fix } = useLoc(), { units } = useSettings(), [, tick] = useState(0);
+  const { route, to, progress, arrived, rerouting, demo } = useNav(), gps = useLoc(), { status, fix } = gps, speed = demo ? demo.speed : gps.speed, { units } = useSettings(), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 15000); return () => clearInterval(t); }, []);
   if (!route || !to) return null;
-  const p = progress, live = status === 'good' || status === 'poor';
+  const then = progress?.next && !arrived && !rerouting && progress.offRoute <= 60 ? stepsAhead(route, progress.next.at)[0] : undefined;
+  const p = progress, live = !!demo || status === 'good' || status === 'poor';
   return (
     <section aria-label="Navigation" className="plate p-3">
       <div className="flex min-h-16 items-center gap-3">
@@ -39,11 +33,12 @@ export function DriveBar() {
           <div className="min-w-0 flex-1"><p className="num text-3xl leading-none font-extrabold">{p ? formatDistance(p.toNext, units) : '––'}</p><p className="mt-1 line-clamp-2 text-lg leading-tight font-semibold">{rerouting ? 'Finding a new route' : p ? p.offRoute > 60 ? 'Off the route' : p.next?.text ?? 'Continue' : 'Waiting for GPS'}</p></div>
         </>}
       </div>
-      <dl className="num mt-2 grid grid-cols-4 gap-1 border-t-2 border-white/40 pt-2 leading-tight">
+      {then && p?.next && <p className="mt-2 flex items-center gap-2 text-base leading-tight"><span className="text-white/85">Then</span><Arrow s={then} size={22} /><span className="min-w-0 flex-1 truncate font-semibold">{then.text}</span><span className="num font-bold">{formatDistance(then.at - p.next.at, units)}</span></p>}
+      <dl className="num mt-2 grid grid-cols-[auto_auto_auto_auto] justify-between gap-x-2 border-t-2 border-white/40 pt-2 leading-tight">
         <Stat k={speedUnit(units)} v={live ? speedText(speed, units) : '––'} label="Speed" /><Stat k="to go" v={p ? formatDistance(p.remaining, units) : '––'} label="Distance to destination" />
         <Stat k="arrive" v={p ? clock(Date.now() + p.remainingMs) : '––'} label="Estimated arrival" /><Stat k="left" v={p ? formatDuration(p.remainingMs) : '––'} label="Remaining time" />
       </dl>
-      <p className="mt-1 flex items-center gap-2 text-sm"><Dot s={status} />{GPS[status]}{live && fix?.acc != null && `, ± ${Math.round(fix.acc)} m`}</p>
+      <p className="mt-1 flex items-center gap-2 text-sm">{demo ? <><Play size={15} className="fill-white" />Preview only, you are not moving</> : <><Dot s={status} />{GPS[status]}{live && fix?.acc != null && `, ± ${Math.round(fix.acc)} m`}</>}</p>
     </section>
   );
 }
@@ -96,7 +91,7 @@ export function AltRoutes({ strip }: { strip?: boolean }) {
 }
 /** Search, voice and the one big button, where the left thumb rests. */
 export function ActionBar({ layout, floating }: { layout: Layout; floating?: boolean }) {
-  const driving = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), busyPlan = useUi((s) => !!s.routes?.busy), rec = useUi((s) => s.prefs.recordOnDrive), { voice } = useSettings(), [busy, setBusy] = useState(false);
+  const demo = useNav((s) => !!s.demo), driving = useNav((s) => !!s.route), planning = useUi((s) => !!s.routes), busyPlan = useUi((s) => !!s.routes?.busy), rec = useUi((s) => s.prefs.recordOnDrive), { voice } = useSettings(), [busy, setBusy] = useState(false);
   const small = `flex size-14 shrink-0 items-center justify-center rounded-xl active:bg-line ${floating ? 'bg-panel shadow-[0_1px_5px_rgb(0_0_0/.4)]' : 'bg-raised'}`, big = 'flex min-h-14 flex-1 whitespace-nowrap items-center justify-center gap-2 rounded-xl px-4 pt-0.5 text-lg leading-tight font-extrabold';
   const altsOpen = useUi((s) => s.altsOpen), target = useTarget(), idle = !driving && !planning, wideSearch = idle && !floating && !target;
   return (
@@ -105,9 +100,9 @@ export function ActionBar({ layout, floating }: { layout: Layout; floating?: boo
       {target && <button className={small} aria-label="Choose a route" disabled={busy} onClick={() => { setBusy(true); void planDrive(target).catch(report).finally(() => setBusy(false)); }}><Split size={24} /></button>}
       {target && <button className={`${big} bg-plate text-white active:brightness-110 disabled:opacity-70`} disabled={busy} onClick={() => { setBusy(true); void driveNow(target, rec).catch(report).finally(() => setBusy(false)); }}><Navigation size={22} className="shrink-0 fill-white" />{busy ? 'Finding the way' : 'Drive me'}</button>}
       {!idle && <button className={small} aria-label={voice ? 'Mute voice' : 'Turn on voice'} aria-pressed={voice} onClick={() => void saveSettings({ voice: !voice })}>{voice ? <Volume2 size={24} /> : <VolumeX size={24} className="text-rec" />}</button>}
-      {driving && !planning && <button className={small} aria-label="Other routes" aria-pressed={altsOpen} aria-busy={busy} disabled={busy} onClick={() => { if (altsOpen) return ui({ altsOpen: false }); setBusy(true); void showAlts().catch((e) => { ui({ altsOpen: false }); report(e); }).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
+      {driving && !planning && !demo && <button className={small} aria-label="Other routes" aria-pressed={altsOpen} aria-busy={busy} disabled={busy} onClick={() => { if (altsOpen) return ui({ altsOpen: false }); setBusy(true); void showAlts().catch((e) => { ui({ altsOpen: false }); report(e); }).finally(() => setBusy(false)); }}><Split size={24} className={busy ? 'animate-pulse' : ''} /></button>}
       {planning ? <button className={`${big} bg-plate text-white active:brightness-110`} disabled={busyPlan} onClick={() => { if (driving) takeRoute(); else void startDrive(rec).catch(report); }}><Navigation size={22} className="shrink-0 fill-white" />{driving ? 'Use this route' : 'Start navigation'}</button>
-        : driving && <button className={`${big} btn-danger ${floating ? 'shadow-[0_2px_8px_rgb(0_0_0/.35)]' : ''}`} onClick={stopNavigation}><OctagonX size={22} className="shrink-0" />Stop</button>}
+        : driving && <button className={`${big} btn-danger ${floating ? 'shadow-[0_2px_8px_rgb(0_0_0/.35)]' : ''}`} onClick={stopNavigation}><OctagonX size={22} className="shrink-0" />{demo ? 'End preview' : 'Stop'}</button>}
     </div>
   );
 }
@@ -138,6 +133,7 @@ export function RoutePreview() {
       {r.ignored && <p role="alert" className="mb-3 text-sm text-rec">Your choices above could not be applied just now, so these are ordinary routes.</p>}
       {noTolls && cur.toll && <p className="mb-3 text-sm text-rec">No way around the toll was found.</p>}
       {driving ? null : recording ? <p className="mb-2 text-sm text-muted">This journey is already being recorded.</p> : <Switch on={rec} set={(v) => setPrefs({ recordOnDrive: v })} label="Record this journey" note="Adds the drive to your travel history" />}
+      <button className="btn mt-2 w-full" disabled={r.busy} onClick={previewDrive}><Play size={18} /> Preview the turns</button>
       <button className="btn mt-2 w-full" onClick={() => setOther(true)}><ExternalLink size={18} /> Google Maps or another app</button>
       <p className="mt-3 text-sm text-muted">{cur.back ? 'The time is how long you were moving on the way here. Turns are read from the shape of your recording, so they have no street names.' : `Road widths are seldom on the map, so GoTo goes by the kind of road and its lanes. Times are for free-flowing roads: ${cur.provider} has no live traffic. Google Maps does.`}</p>
       <details className="mt-2"><summary className="min-h-10 cursor-pointer pt-2 font-semibold">Directions</summary><ol className="divide-y divide-line">{cur.steps.map((s, i) => <li key={i} className="flex items-center gap-3 py-2"><Arrow s={s} size={20} /><span className="flex-1">{s.text}</span><span className="num text-sm text-muted">{formatDistance(s.at, units)}</span></li>)}</ol></details>

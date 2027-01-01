@@ -157,6 +157,23 @@ test('spoken directions, driving back along the route, and a map that follows ag
   await expect.poll(async () => (await said()).some((t) => t.startsWith('New route.'))).toBe(true);
 });
 
+test('trying the turns out at home: a preview that leaves nothing behind', async ({ page }) => {
+  await addHere(page, 'Airport', 8.54, 76.95); await page.context().setGeolocation({ latitude: 8.5241, longitude: 76.9366, accuracy: 5 }); await page.waitForTimeout(200);
+  await page.evaluate(() => { const w = window as any; w.said = []; speechSynthesis.speak = (u) => { w.said.push(u.text); }; });
+  await tab(page, 'Places').click(); await page.getByRole('button', { name: /^Airport/ }).first().click(); await page.getByRole('button', { name: 'Choose a route' }).click();
+  await expect(page.getByRole('radio', { name: /NH 66/ })).toBeVisible(); await expand(page); await page.getByRole('button', { name: 'Preview the turns' }).click();
+  const bar = page.getByRole('region', { name: 'Navigation' }); await expect(bar).toContainText('Preview only, you are not moving'); await expect(bar).toContainText('47');
+  await expect(bar).toContainText(/3\d\d m\s*Turn right onto Airport Road/, { timeout: 15000 }); await expect(bar).toContainText('Then');
+  if (!isFold()) { const turns = page.getByRole('region', { name: 'Next turns' }); await expect(turns).toContainText('Turn right onto Airport Road'); await expect(turns).toContainText('Arrive'); }
+  await expect.poll(() => page.evaluate(() => (window as any).__map.getZoom()), { timeout: 20000 }).toBeGreaterThan(17); await expect(bar).toContainText(/^\s*\d\d m/, { timeout: 30000 }); await page.waitForTimeout(500); await shot(page, 'preview');
+  await expect(bar).toContainText('Arrive at your destination', { timeout: 20000 });
+  await page.getByRole('button', { name: 'End preview' }).click(); await expect(bar).toBeHidden(); await expect(page.getByRole('button', { name: 'Start navigation' })).toBeVisible();
+  expect(await recs(page, 'nav')).toHaveLength(0); expect((await page.evaluate(() => (window as any).said as string[]))[0]).toMatch(/^This is a preview\. Continue for/);
+  // from a drive, and back to it
+  await page.getByRole('button', { name: 'Start navigation' }).click(); await expect(bar).toContainText(/GPS (good|weak)|Finding GPS/);
+  if (!isFold()) { await page.getByRole('button', { name: 'Preview', exact: true }).click(); await expect(bar).toContainText('Preview only'); await page.getByRole('button', { name: 'End preview' }).click(); await expect(bar).toContainText(/GPS (good|weak)|Finding GPS/); await drive(page, [[8.53, 76.9366]], 200); await expect(bar).toContainText('1.1 km'); }
+});
+
 const gpx = () => { // 26 December: 6 km, a 20 minute stop at the hotel, 3 km more
   let t = Date.parse('2026-12-20T04:00:00Z'), lat = 8.5, s = ''; const add = (sec: number) => { s += `<trkpt lat="${lat.toFixed(6)}" lon="76.9"><time>${new Date(t).toISOString()}</time></trkpt>`; t += sec * 1000; };
   for (let i = 0; i < 300; i++) { add(1); lat += 0.00018; } for (let i = 0; i < 40; i++) add(30); for (let i = 0; i < 150; i++) { add(1); lat += 0.00018; } add(1);

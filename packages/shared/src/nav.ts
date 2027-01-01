@@ -89,6 +89,15 @@ export function routeProgress(route: Route, pos: LatLon, lastAlong = 0): Progres
   };
 }
 
+/** The turns still to come, without the start. */
+export const stepsAhead = (route: Route, along: number): RouteStep[] => route.steps.filter((s) => s.type !== 'depart' && s.at > along + 8);
+/** The piece of road between two distances from the start. */
+export function routePiece(route: Route, from: number, to: number): LatLon[] {
+  const { points, cum } = route, total = cum[cum.length - 1], a = Math.max(0, from), b = Math.min(total, to);
+  const at = (m: number) => { let i = 1; while (i < cum.length - 1 && cum[i] < m) i++; const t = (m - cum[i - 1]) / (cum[i] - cum[i - 1] || 1), p = points[i - 1], q = points[i]; return { lat: p.lat + (q.lat - p.lat) * t, lon: p.lon + (q.lon - p.lon) * t }; };
+  return b > a ? [at(a), ...points.filter((_, i) => cum[i] > a + 0.5 && cum[i] < b - 0.5), at(b)] : [];
+}
+
 /** What has been said about the coming turn, so that each thing is said once and in order. */
 export interface Told { at: number; stage: number }
 /** 'Turn right' after 'then' or 'In 300 metres,'. */
